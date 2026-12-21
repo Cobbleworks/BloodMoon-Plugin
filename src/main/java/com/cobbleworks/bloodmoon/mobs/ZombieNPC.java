@@ -3,13 +3,13 @@ package com.cobbleworks.bloodmoon.mobs;
 import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -17,9 +17,7 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
-import org.bukkit.block.Block;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.EntityType;
@@ -127,27 +125,10 @@ public final class ZombieNPC {
     private static final int ROT_AURA_INTERVAL = 20;
     private static final double ROT_AURA_RADIUS_SQUARED = 2.25D;
 
-    private static final int CROP_CHECK_INTERVAL = 6;
-    private static final int CROP_CHECK_RADIUS   = 1;
-
     private static final long DEBUFF_DURATION_MS = 5000L;
-    private static final long ACID_DURATION_MS   = 6000L;
 
     // Trail damage radius squared (1.2 block radius)
     private static final double TRAIL_RADIUS_SQUARED = 1.44D;
-
-    // Crops that the zombie wilts on proximity
-    private static final Set<Material> CROPS = Set.of(
-        Material.WHEAT,
-        Material.CARROTS,
-        Material.POTATOES,
-        Material.BEETROOTS,
-        Material.NETHER_WART,
-        Material.MELON_STEM,
-        Material.PUMPKIN_STEM,
-        Material.SWEET_BERRY_BUSH,
-        Material.TORCHFLOWER_CROP
-    );
 
     // -------------------------------------------------------------------------
     // Particle dust colour palettes
@@ -201,7 +182,6 @@ public final class ZombieNPC {
     private int castingTicks;
     private int globalTick;
     private int meleeCooldown;
-    private int cropHuntTicks;
 
     private boolean cleanedUp;
     private boolean deathSequenceStarted;
@@ -316,10 +296,6 @@ public final class ZombieNPC {
         hitPlayer.addPotionEffect(new PotionEffect(PotionEffectType.POISON, 60, 1, true, true, true));
         hitPlayer.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 80, 1, true, true, true));
         hitPlayer.damage(4.0D);
-
-        // Flag accelerated armor wear for ACID_DURATION_MS
-        hitPlayer.setMetadata("bloodmoon-zombie-acid-hit",
-            new FixedMetadataValue(plugin, System.currentTimeMillis() + ACID_DURATION_MS));
 
         World world = hitPlayer.getWorld();
         Location loc = hitPlayer.getLocation().add(0, 1, 0);
@@ -558,9 +534,6 @@ public final class ZombieNPC {
         if (globalTick % ROT_AURA_INTERVAL == 0) {
             tickRotAura();
         }
-        if (globalTick % CROP_CHECK_INTERVAL == 0) {
-            tickCropDestruction();
-        }
 
         switch (state) {
             case INFECTED_RAGE -> tickInfectedRage();
@@ -664,7 +637,7 @@ public final class ZombieNPC {
             return;
         }
 
-        setNavigationSpeed(1.08F);
+        setNavigationSpeed(berserkerActive ? 1.28F : 1.08F);
         if (leaping) {
             return; // paused during charge leap arc
         }
@@ -973,88 +946,6 @@ public final class ZombieNPC {
     }
 
     // -------------------------------------------------------------------------
-    // Passive: crop destruction aura
-    // -------------------------------------------------------------------------
-
-    private void tickCropDestruction() {
-        LivingEntity entity = getLivingEntity();
-        if (entity == null) {
-            return;
-        }
-        Location center = entity.getLocation();
-        World world = center.getWorld();
-        if (world == null) {
-            return;
-        }
-        int cx = center.getBlockX();
-        int cy = center.getBlockY();
-        int cz = center.getBlockZ();
-        for (int dx = -CROP_CHECK_RADIUS; dx <= CROP_CHECK_RADIUS; dx++) {
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dz = -CROP_CHECK_RADIUS; dz <= CROP_CHECK_RADIUS; dz++) {
-                    Block block = world.getBlockAt(cx + dx, cy + dy, cz + dz);
-                    if (!CROPS.contains(block.getType())) {
-                        continue;
-                    }
-                    // Infect only where the zombie steps so it feels intentional.
-                    block.setType(Material.AIR, false);
-                    Block below = block.getRelative(0, -1, 0);
-                    if (below.getType().isSolid()) {
-                        block.setType(Material.DEAD_BUSH, false);
-                    }
-                    world.spawnParticle(Particle.DUST,
-                        block.getLocation().clone().add(0.5D, 0.5D, 0.5D),
-                        6, 0.3D, 0.3D, 0.3D, 0D,
-                        new Particle.DustOptions(Color.fromRGB(100, 60, 20), 0.9F));
-                }
-            }
-        }
-    }
-
-    private boolean tickCropHunt(Player player) {
-        LivingEntity entity = getLivingEntity();
-        if (entity == null) {
-            return false;
-        }
-
-        if (cropHuntTicks > 0) {
-            cropHuntTicks--;
-        }
-
-        return false;
-    }
-
-    private Location findNearestCrop(Location center, int radius) {
-        if (center == null || center.getWorld() == null) {
-            return null;
-        }
-        World world = center.getWorld();
-        int cx = center.getBlockX();
-        int cy = center.getBlockY();
-        int cz = center.getBlockZ();
-
-        Location best = null;
-        double bestSq = Double.MAX_VALUE;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    Block block = world.getBlockAt(cx + dx, cy + dy, cz + dz);
-                    if (!CROPS.contains(block.getType())) {
-                        continue;
-                    }
-                    Location loc = block.getLocation();
-                    double distSq = loc.distanceSquared(center);
-                    if (distSq < bestSq) {
-                        bestSq = distSq;
-                        best = loc;
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    // -------------------------------------------------------------------------
     // Active ability: ACID_SPIT
     // -------------------------------------------------------------------------
 
@@ -1122,6 +1013,7 @@ public final class ZombieNPC {
 
         // Visual cloud that expands over time
         AreaEffectCloud cloud = (AreaEffectCloud) world.spawnEntity(center, EntityType.AREA_EFFECT_CLOUD);
+        EventProps.temporary(cloud);
         cloud.setRadius(3.0F);
         cloud.setRadiusPerTick(0F);
         cloud.setDuration(200);
@@ -1155,7 +1047,6 @@ public final class ZombieNPC {
                         continue;
                     }
                     if (p.getLocation().distanceSquared(center) <= radiusSq) {
-                        corruptFoodItem(p);
                         p.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, 60, 1, true, true, true));
                         p.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 40, 0, true, true, true));
                         if (iteration >= 6) {
@@ -1168,23 +1059,6 @@ public final class ZombieNPC {
         };
         ownedTasks.add(zone);
         zone.runTaskTimer(plugin, 10L, 20L);
-    }
-
-    /** Converts the first food stack found in the player's inventory into 1× rotten flesh. */
-    private void corruptFoodItem(Player player) {
-        var inv = player.getInventory();
-        for (int i = 0; i < inv.getSize(); i++) {
-            ItemStack item = inv.getItem(i);
-            if (item == null || item.getType().isAir()) {
-                continue;
-            }
-            if (item.getType().isEdible() && item.getType() != Material.ROTTEN_FLESH) {
-                inv.setItem(i, new ItemStack(Material.ROTTEN_FLESH, 1));
-                player.getWorld().playSound(
-                    player.getLocation(), Sound.ENTITY_ZOMBIE_AMBIENT, 0.55F, 0.72F);
-                return;
-            }
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -1445,6 +1319,8 @@ public final class ZombieNPC {
             spawnLoc.setY(world.getHighestBlockYAt(spawnLoc.getBlockX(), spawnLoc.getBlockZ()) + 1.0D);
 
             org.bukkit.entity.Zombie hordeZombie = (org.bukkit.entity.Zombie) world.spawnEntity(spawnLoc, EntityType.ZOMBIE);
+            // Without this, the horde could pick up player drops and vanish with them.
+            EventProps.temporary(hordeZombie);
             AttributeInstance maxHp = hordeZombie.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
             if (maxHp != null) { maxHp.setBaseValue(12.0D); }
             hordeZombie.setHealth(12.0D);
@@ -1563,13 +1439,6 @@ public final class ZombieNPC {
             speed.setBaseValue(0.38D);
         }
         setNavigationSpeed(1.28F);
-
-        // Announce to nearby players
-        for (Player p : world.getPlayers()) {
-            if (p.getLocation().distanceSquared(loc) <= 900.0D && plugin.hasBossMessages(p.getUniqueId())) { // 30 block range
-                p.sendMessage("§4§l☠ The Zombie enters a savage BERSERKER rage! ☠");
-            }
-        }
     }
 
     // -------------------------------------------------------------------------

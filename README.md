@@ -90,7 +90,9 @@ BloodMoon owns each encounter's abilities, damage effects, phases, and rewards; 
 | Ghost | Visibility challenge | Stalks while difficult to target, manipulates the environment, and can be revealed with nearby light sources. |
 | Werewolf | Aggressive melee hunter | Leaps, bleeds targets, summons a pack, marks territory, and enters a feral low-health phase. |
 
-Every special NPC shows a segmented overhead health bar. Players can use `/bloodmoon messages` to toggle phase announcements and `/bloodmoon healthbar` to confirm that health bars are enabled.
+Every special NPC shows a segmented overhead health bar. Players can use `/bloodmoon healthbar` to confirm that health bars are enabled. Phase changes are shown through effects and sound, not chat.
+
+Encounters never take, move, or change player items, and they never place or break real blocks. During a Blood Moon and for ten minutes after it, storm lightning is only visual and fire cannot spread or burn blocks in that world.
 
 ## Configuration
 
@@ -103,6 +105,7 @@ The generated `config.yml` is the source of truth for event and NPC values. Use 
 | `bloodmoon.chance` | `24` | One-in-N chance evaluated when a configured world reaches night. |
 | `bloodmoon.worlds` | `[world]` | Worlds eligible for natural Blood Moons. |
 | `bloodmoon.special-mob-replace-chance` | `0.08` | Chance used by special-mob replacement behavior. Values are clamped from 0 to 1. |
+| `bloodmoon.max-enemies-per-player` | `3` | Upper limit for all special enemies together around one player. |
 | `messages.event-start` | `§4- THE BLOOD MOON RISES -` | Event start announcement. |
 | `messages.event-end` | `§6The Blood Moon fades... for now.` | Event end announcement. |
 
@@ -156,7 +159,6 @@ A lower ability interval means abilities occur more frequently. The profile is n
 | `/bloodmoon disable <world>` | Remove a world from the list, save the change, and stop its active event. |
 | `/bloodmoon chance <1-100>` | Set a temporary one-in-N chance override for the current session. |
 | `/bloodmoon difficulty <profile>` | Select `easy`, `medium`, `hard`, or `nightmare` for the current session. |
-| `/bloodmoon messages` | Toggle boss phase messages for the player running the command. |
 | `/bloodmoon healthbar` | Show health-bar information to the player running the command. |
 
 Spawn types are `vampire`, `clown`, `zombie`, `witch`, `scarecrow`, `ghost`, and `werewolf`.
@@ -169,7 +171,6 @@ Spawn types are `vampire`, `clown`, `zombie`, `witch`, `scarecrow`, `ghost`, and
 | `bloodmoon.healthbar` | Everyone | Access to `/bloodmoon healthbar`. |
 | `bloodmoon.notify` | Everyone | Receive Blood Moon notifications. |
 
-`/bloodmoon messages` is available to players and stores its preference for the running session.
 
 ## Performance and Operations
 

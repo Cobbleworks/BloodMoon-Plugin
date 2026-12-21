@@ -67,6 +67,7 @@ public final class BloodMagicProjectile {
 
         World world = start.getWorld();
         ArmorStand orb = (ArmorStand) world.spawnEntity(start, EntityType.ARMOR_STAND);
+        orb.setPersistent(false);
         orb.setVisible(false);
         orb.setSmall(true);
         orb.setGravity(false);

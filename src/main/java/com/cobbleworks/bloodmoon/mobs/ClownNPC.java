@@ -3,6 +3,7 @@ package com.cobbleworks.bloodmoon.mobs;
 import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -14,6 +15,7 @@ import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -21,7 +23,6 @@ import org.bukkit.entity.ExperienceOrb;
 import org.bukkit.entity.Fireball;
 import org.bukkit.entity.Firework;
 import org.bukkit.entity.FishHook;
-import org.bukkit.entity.FallingBlock;
 import org.bukkit.entity.Chicken;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
@@ -35,6 +36,7 @@ import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.metadata.FixedMetadataValue;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -44,7 +46,6 @@ import org.bukkit.util.Vector;
 
 public final class ClownNPC {
 
-    public static final String CLOWN_ANVIL_METADATA = "bloodmoon-clown-anvil";
     public static final String CLOWN_OWNED_METADATA = "bloodmoon-clown-owned";
 
     public enum ClownState { WANDERING, COMBAT, CASTING, TAUNTING, MANIC, DEAD }
@@ -84,7 +85,13 @@ public final class ClownNPC {
     private static final int    MAX_BUNNIES             = 4;
     private static final int    BAIT_TRAP_COOLDOWN_MAX  = 600;
     private static final int    BURN_PATCH_DURATION_TICKS = 140;
-    private static final int    ANVIL_GROUND_LIFETIME_TICKS = 40;
+    private static final int    ANVIL_WARNING_TICKS = 14;
+    private static final int    ANVIL_FALL_TICKS    = 10;
+    private static final double ANVIL_HIT_RADIUS    = 1.6D;
+    private static final double ANVIL_DAMAGE        = 8.0D;
+    private static final int    REVEAL_WARNING_TICKS = 24;
+    private static final int    REVEAL_SWING_TICKS   = 6;
+    private static final double REVEAL_DAMAGE        = 5.0D;
 
     private static final class BurnPatch {
         private final Location loc;
@@ -132,6 +139,7 @@ public final class ClownNPC {
     private long nextChaseUpdate;
     private boolean deathSequenceStarted;
     private boolean combatInitialized;
+    private final EventProps props;
 
     public ClownNPC(BloodMoonPlugin plugin, BlockfolkNpc npc, Location spawnLocation) {
         this.plugin        = plugin;
@@ -141,6 +149,7 @@ public final class ClownNPC {
         this.cooldowns     = new EnumMap<>(ClownAbility.class);
         this.abilityUseCounts = new EnumMap<>(ClownAbility.class);
         this.ownedTasks    = new ArrayList<>();
+        this.props         = new EventProps(plugin);
         this.burnPatches   = new ArrayList<>();
         this.bunnySwarm    = new ClownBunnySwarm(plugin, this);
         this.state         = ClownState.WANDERING;
@@ -1400,67 +1409,46 @@ public final class ClownNPC {
         return base;
     }
 
+    /** An anvil display falls on the spot where the player stood. No block is ever placed. */
     private void castAnvilPrank() {
         Player player = ensureTarget(35.0D); LivingEntity caster = getLivingEntity();
-        if (player == null || caster == null) { return; }
-        Location spawn = player.getLocation().clone().add(0, 10.0, 0);
-        World world = spawn.getWorld();
-        if (world == null) { return; }
-        Location placedSource = spawn.clone();
-        placedSource.setX(Math.floor(placedSource.getX()) + 0.5D);
-        placedSource.setY(Math.floor(placedSource.getY()) + 0.01D);
-        placedSource.setZ(Math.floor(placedSource.getZ()) + 0.5D);
-
-        world.spawnParticle(Particle.BLOCK, placedSource, 14, 0.18, 0.04, 0.18, Material.ANVIL.createBlockData());
-        FallingBlock anvil = world.spawnFallingBlock(spawn, Material.ANVIL.createBlockData());
-        markAsOwned(anvil);
-        anvil.setMetadata(CLOWN_ANVIL_METADATA, new FixedMetadataValue(plugin, npc.getId()));
-        anvil.setDropItem(false);
-        anvil.setHurtEntities(true);
-        anvil.setGravity(true);
-        anvil.setVelocity(new Vector(0.0D, -0.05D, 0.0D));
-        try { anvil.setCancelDrop(true); } catch (NoSuchMethodError ignored) {}
-        world.playSound(spawn, Sound.BLOCK_ANVIL_PLACE, 0.65F, 0.8F);
+        if (player == null || caster == null) return;
+        Location impact = player.getLocation().clone();
+        World world = impact.getWorld();
+        if (world == null) return;
+        int height = 0;
+        while (height < 10 && impact.clone().add(0, height + 2, 0).getBlock().isPassable()) height++;
+        final double drop = Math.max(2, height);
+        var anvil = props.blockDisplay(impact.clone().add(0, drop + 0.5D, 0), Material.ANVIL.createBlockData(), 1.2F);
+        world.playSound(anvil.getLocation(), Sound.BLOCK_ANVIL_PLACE, 0.65F, 0.8F);
 
         BukkitRunnable task = new BukkitRunnable() {
             int age = 0;
             @Override
             public void run() {
                 age++;
-                if (!anvil.isValid() || anvil.isDead() || age > 60 || anvil.isOnGround()) {
-                    Location impact = anvil.getLocation();
-                    if (anvil.isValid()) anvil.remove();
-                    final Location cleanupCenter = impact.getBlock().getLocation().clone();
-                    world.spawnParticle(Particle.BLOCK, impact, 20, 0.35, 0.2, 0.35, Material.ANVIL.createBlockData());
-                    world.playSound(impact, Sound.BLOCK_ANVIL_LAND, 0.9F, 1.0F);
-                    BukkitRunnable cleanup = new BukkitRunnable() {
-                        @Override
-                        public void run() {
-                            for (int dx = -1; dx <= 1; dx++) {
-                                for (int dy = -1; dy <= 1; dy++) {
-                                    for (int dz = -1; dz <= 1; dz++) {
-                                        org.bukkit.block.Block block = cleanupCenter.getWorld().getBlockAt(
-                                            cleanupCenter.getBlockX() + dx,
-                                            cleanupCenter.getBlockY() + dy,
-                                            cleanupCenter.getBlockZ() + dz);
-                                        Material type = block.getType();
-                                        if (type == Material.ANVIL || type == Material.CHIPPED_ANVIL || type == Material.DAMAGED_ANVIL) {
-                                            block.setType(Material.AIR, false);
-                                            world.spawnParticle(Particle.BLOCK,
-                                                block.getLocation().clone().add(0.5D, 0.5D, 0.5D),
-                                                10, 0.2, 0.2, 0.2,
-                                                Material.ANVIL.createBlockData());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    };
-                    ownedTasks.add(cleanup);
-                    cleanup.runTaskLater(plugin, ANVIL_GROUND_LIFETIME_TICKS);
-                    cancel();
+                if (!anvil.isValid()) { cancel(); return; }
+                if (age % 2 == 0) {
+                    for (int i = 0; i < 10; i++) {
+                        double a = Math.PI * 2.0D * i / 10.0D;
+                        world.spawnParticle(Particle.DUST, impact.clone().add(Math.cos(a) * ANVIL_HIT_RADIUS, 0.1D, Math.sin(a) * ANVIL_HIT_RADIUS),
+                            1, 0, 0, 0, 0, JESTER_PINK);
+                    }
+                }
+                double fall = Math.max(0, age - ANVIL_WARNING_TICKS) / (double) ANVIL_FALL_TICKS;
+                if (fall < 1.0D) {
+                    anvil.teleport(impact.clone().add(0, drop * (1.0D - fall * fall) + 0.5D, 0));
                     return;
                 }
+                anvil.remove();
+                world.spawnParticle(Particle.BLOCK, impact, 20, 0.35, 0.2, 0.35, Material.ANVIL.createBlockData());
+                world.playSound(impact, Sound.BLOCK_ANVIL_LAND, 0.9F, 1.0F);
+                for (Player p : world.getPlayers()) {
+                    if (!p.isDead() && p.getLocation().distanceSquared(impact) <= ANVIL_HIT_RADIUS * ANVIL_HIT_RADIUS) {
+                        p.damage(ANVIL_DAMAGE, caster);
+                    }
+                }
+                cancel();
             }
         };
         ownedTasks.add(task);
@@ -1473,25 +1461,21 @@ public final class ClownNPC {
         world.playSound(at, Sound.BLOCK_NOTE_BLOCK_BELL, 0.35F, 0.7F + random.nextFloat() * 1.3F);
         world.playSound(at, Sound.BLOCK_NOTE_BLOCK_BIT,  0.3F,  0.7F + random.nextFloat() * 1.3F);
         for (int attempts = 0; attempts < 5; attempts++) {
-            int prank = prankRotationIndex++ % 5;
+            int prank = prankRotationIndex++ % 4;
             switch (prank) {
                 case 0 -> {
-                    castInventoryShufflePrank();
-                    return;
-                }
-                case 1 -> {
                     castFakeDeathPrank();
                     return;
                 }
-                case 2 -> {
+                case 1 -> {
                     castBigRevealPrank();
                     return;
                 }
-                case 3 -> {
+                case 2 -> {
                     castFreezeAudiencePrank();
                     return;
                 }
-                case 4 -> {
+                case 3 -> {
                     if (baitTrapCooldown <= 0) {
                         castBaitTrap();
                         baitTrapCooldown = BAIT_TRAP_COOLDOWN_MAX;
@@ -1502,58 +1486,6 @@ public final class ClownNPC {
                 }
             }
         }
-    }
-
-    private void castInventoryShufflePrank() {
-        Player player = ensureTarget(30.0D);
-        if (player == null) return;
-        org.bukkit.inventory.PlayerInventory inv = player.getInventory();
-        World world = player.getWorld();
-        Location center = player.getLocation().clone().add(0.0D, 1.0D, 0.0D);
-        ItemStack[] hotbar = new ItemStack[9];
-        for (int i = 0; i < 9; i++) hotbar[i] = inv.getItem(i);
-
-        for (int i = 0; i < 9; i++) {
-            ItemStack item = hotbar[i];
-            if (item == null || item.getType().isAir()) {
-                continue;
-            }
-            Item visual = world.dropItem(center.clone().add(randomDouble(-0.25D, 0.25D), randomDouble(0.0D, 0.2D), randomDouble(-0.25D, 0.25D)), item.clone());
-            visual.setPickupDelay(40);
-            visual.setVelocity(new Vector(randomDouble(-0.12D, 0.12D), 0.16D + randomDouble(0.02D, 0.12D), randomDouble(-0.12D, 0.12D)));
-            BukkitRunnable cleanup = new BukkitRunnable() {
-                @Override
-                public void run() {
-                    if (visual.isValid()) {
-                        visual.remove();
-                    }
-                }
-            };
-            ownedTasks.add(cleanup);
-            cleanup.runTaskLater(plugin, 10L);
-        }
-
-        if (random.nextBoolean()) {
-            ItemStack first = hotbar[0];
-            for (int i = 0; i < 8; i++) hotbar[i] = hotbar[i + 1];
-            hotbar[8] = first;
-        } else {
-            int swaps = 2 + random.nextInt(3);
-            for (int i = 0; i < swaps; i++) {
-                int a = random.nextInt(9);
-                int b = random.nextInt(9);
-                if (a == b) continue;
-                ItemStack tmp = hotbar[a];
-                hotbar[a] = hotbar[b];
-                hotbar[b] = tmp;
-            }
-        }
-
-        for (int i = 0; i < 9; i++) inv.setItem(i, hotbar[i]);
-        player.updateInventory();
-        world.playSound(player.getLocation(), Sound.ENTITY_EVOKER_PREPARE_ATTACK, 0.85F, 1.45F);
-        world.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BANJO, 0.75F, 1.8F);
-        world.spawnParticle(Particle.DUST, center, 26, 0.45D, 0.35D, 0.45D, 0.0D, JESTER_GOLD);
     }
 
     private void castFakeDeathPrank() {
@@ -1567,9 +1499,7 @@ public final class ClownNPC {
         world.spawnParticle(Particle.SMOKE, collapse.clone().add(0, 1, 0), 20, 0.35, 0.3, 0.35, 0.02);
         world.spawnParticle(Particle.DAMAGE_INDICATOR, collapse.clone().add(0, 1, 0), 18, 0.35, 0.3, 0.35, 0.03);
         npc.getNavigator().cancelNavigation();
-        Item fakeLoot = world.dropItem(collapse.clone().add(0, 0.2D, 0), new ItemStack(Material.GOLD_INGOT, 1 + random.nextInt(3)));
-        fakeLoot.setPickupDelay(8);
-        fakeLoot.setMetadata("bloodmoon-clown-fake-loot", new FixedMetadataValue(plugin, npc.getId()));
+        Item fakeLoot = props.item(collapse.clone().add(0, 0.2D, 0), new ItemStack(Material.GOLD_INGOT, 1 + random.nextInt(3)));
 
         BukkitRunnable fakeDeath = new BukkitRunnable() {
             int ticks;
@@ -1598,7 +1528,7 @@ public final class ClownNPC {
                     }
                     return;
                 }
-                if (ticks == 40 && fakeLoot.isValid()) {
+                if (fakeLoot.isValid()) {
                     fakeLoot.remove();
                 }
                 world.playSound(collapse, Sound.ENTITY_WITCH_CELEBRATE, 0.9F, 0.5F);
@@ -1609,42 +1539,66 @@ public final class ClownNPC {
         fakeDeath.runTaskTimer(plugin, 0L, 1L);
     }
 
+    /** Swings a giant copy of the player's held item. The real item never leaves the inventory. */
     private void castBigRevealPrank() {
         Player player = ensureTarget(32.0D); LivingEntity caster = getLivingEntity();
         if (player == null || caster == null) return;
         World world = caster.getWorld();
-        int slot = random.nextInt(9);
-        ItemStack stolen = player.getInventory().getItem(slot);
-        if (stolen == null || stolen.getType().isAir()) {
-            stolen = new ItemStack(Material.GOLD_NUGGET, 1 + random.nextInt(3));
-        } else {
-            player.getInventory().setItem(slot, null);
-            player.updateInventory();
-        }
+        ItemStack held = player.getInventory().getItemInMainHand();
+        ItemStack copy = held.getType().isAir() ? new ItemStack(Material.FEATHER) : held.clone();
 
-        Location reveal = caster.getEyeLocation().add(caster.getLocation().getDirection().normalize().multiply(2.0D));
+        Location reveal = caster.getEyeLocation().add(0, 1.8D, 0);
+        var giant = props.itemDisplay(reveal, copy, 2.6F);
         world.spawnParticle(Particle.DUST, reveal, 35, 0.35, 0.35, 0.35, 0.0, JESTER_WHITE);
         world.playSound(reveal, Sound.ENTITY_ILLUSIONER_CAST_SPELL, 0.85F, 1.35F);
-        Item item = world.dropItem(reveal, stolen.clone());
-        item.setPickupDelay(6);
-        item.setUnlimitedLifetime(false);
-        item.setVelocity(new Vector(0.0D, 0.2D, 0.0D));
-        item.setMetadata("bloodmoon-clown-reveal", new FixedMetadataValue(plugin, npc.getId()));
         world.playSound(caster.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 0.7F, 1.9F);
 
-        Location reposition = findSafeGroundLocation(caster.getLocation().clone().add(randomDouble(-6.0D, 6.0D), 0, randomDouble(-6.0D, 6.0D)));
-        performBalloonGlide(reposition, null);
+        BukkitRunnable swing = new BukkitRunnable() {
+            int age;
+            Location from;
+            Location to;
 
-        BukkitRunnable cleanup = new BukkitRunnable() {
             @Override
             public void run() {
-                if (item.isValid()) {
-                    item.remove();
+                age++;
+                LivingEntity current = getLivingEntity();
+                if (!giant.isValid() || current == null || !player.isOnline() || player.isDead()
+                        || player.getWorld() != world) {
+                    giant.remove();
+                    cancel();
+                    return;
                 }
+                if (age <= REVEAL_WARNING_TICKS) {
+                    Location hover = current.getEyeLocation().add(0, 1.8D, 0);
+                    hover.setYaw(age * 12.0F);
+                    hover.setPitch(0.0F);
+                    giant.teleport(hover);
+                    return;
+                }
+                if (to == null) {
+                    // The target spot is fixed here, so moving away dodges the hit.
+                    from = giant.getLocation();
+                    to = player.getLocation().add(0, 0.8D, 0);
+                    world.playSound(from, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.0F, 0.5F);
+                }
+                double progress = (age - REVEAL_WARNING_TICKS) / (double) REVEAL_SWING_TICKS;
+                Location point = from.clone().add(to.toVector().subtract(from.toVector()).multiply(Math.min(1.0D, progress)));
+                point.setYaw(age * 40.0F);
+                giant.teleport(point);
+                if (progress < 1.0D) return;
+                world.playSound(to, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0F, 0.6F);
+                world.spawnParticle(Particle.CRIT, to, 20, 0.5, 0.4, 0.5, 0.1);
+                for (Player p : world.getPlayers()) {
+                    if (!p.isDead() && p.getLocation().add(0, 0.8D, 0).distanceSquared(to) <= 4.0D) {
+                        p.damage(REVEAL_DAMAGE, current);
+                    }
+                }
+                giant.remove();
+                cancel();
             }
         };
-        ownedTasks.add(cleanup);
-        cleanup.runTaskLater(plugin, 20L * 4L);
+        ownedTasks.add(swing);
+        swing.runTaskTimer(plugin, 1L, 1L);
     }
 
     private void castFreezeAudiencePrank() {
@@ -1656,8 +1610,7 @@ public final class ClownNPC {
         world.spawnParticle(Particle.WITCH, player.getLocation().add(0, 1.1, 0), 18, 0.35, 0.45, 0.35, 0.04);
         world.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 0.85F, 1.1F);
 
-        Item clockProp = world.dropItem(caster.getEyeLocation(), new ItemStack(Material.CLOCK, 1));
-        clockProp.setPickupDelay(80);
+        Item clockProp = props.item(caster.getEyeLocation(), new ItemStack(Material.CLOCK, 1));
         clockProp.setGravity(false);
 
         BukkitRunnable freezeShow = new BukkitRunnable() {
@@ -1755,6 +1708,7 @@ public final class ClownNPC {
     private void cancelOwnedTasks() {
         for (BukkitRunnable task : List.copyOf(ownedTasks)) { try { task.cancel(); } catch (IllegalStateException ignored) {} }
         ownedTasks.clear();
+        props.clear();
     }
 
     private void playVariedLaugh(Location location, boolean loud) {
@@ -1810,7 +1764,10 @@ public final class ClownNPC {
         ItemStack baitItem = new ItemStack(baits[random.nextInt(baits.length)], 1);
         Vector toward = player.getLocation().toVector().subtract(caster.getLocation().toVector()).normalize().multiply(2.5D);
         Location dropLoc = findSafeGroundLocation(caster.getLocation().clone().add(toward));
-        Item item = world.dropItem(dropLoc, baitItem);
+        // The hidden tag keeps the bait from merging with a real item of the same kind.
+        baitItem.editMeta(meta -> meta.getPersistentDataContainer().set(
+            new NamespacedKey(plugin, "clown-bait"), PersistentDataType.BOOLEAN, true));
+        Item item = props.item(dropLoc, baitItem);
         item.setPickupDelay(20);
         item.setUnlimitedLifetime(true);
         item.setMetadata("bloodmoon-clown-bait", new FixedMetadataValue(plugin, npc.getId()));
@@ -1951,6 +1908,7 @@ public final class ClownNPC {
         if (entity == null) {
             return;
         }
+        EventProps.temporary(entity);
         entity.setMetadata(CLOWN_OWNED_METADATA, new FixedMetadataValue(plugin, npc.getId()));
     }
 

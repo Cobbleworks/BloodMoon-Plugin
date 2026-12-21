@@ -4,6 +4,7 @@ import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 import com.cobbleworks.bloodmoon.npc.BlockfolkNavigator;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import com.cobbleworks.bloodmoon.effects.BloodMagicProjectile;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -120,6 +121,7 @@ public final class VampireNPC {
     private static final double TIDES_OF_BLOOD_RANGE = 7.0D;
     private static final double TIDES_OF_BLOOD_BOLT_DAMAGE = 3.0D;
     private static final double EXECUTION_DASH_DAMAGE = 7.0D;
+    private static final double EXECUTION_DASH_FINISHER_DAMAGE = 12.0D;
     private static final double EXECUTION_DASH_EXECUTE_THRESHOLD = 0.15D;
     private static final double BLOOD_MAGIC_INITIAL_SPEED = 0.48D;
     private static final double BLOOD_MAGIC_HOMING_STRENGTH = 0.022D;
@@ -504,6 +506,7 @@ public final class VampireNPC {
             return;
         }
         disguiseBat = (Bat) world.spawnEntity(spawnLocation, EntityType.BAT);
+        EventProps.temporary(disguiseBat);
         disguiseBat.setCustomName(null);
         disguiseBat.setCustomNameVisible(false);
         disguiseBat.setAwake(true);
@@ -1841,16 +1844,14 @@ public final class VampireNPC {
 
                 if (!hitRegistered && player.isOnline() && !player.isDead() && player.getLocation().distanceSquared(point) <= 1.96D) {
                     hitRegistered = true;
-                    boolean executed = false;
                     double maxHealth = getMaxHealth(player);
                     if (maxHealth > 0.0D && player.getHealth() <= maxHealth * EXECUTION_DASH_EXECUTE_THRESHOLD) {
-                        player.damage(1000.0D, currentVampire);
-                        executed = true;
+                        player.damage(EXECUTION_DASH_FINISHER_DAMAGE, currentVampire);
                     } else {
                         player.damage(EXECUTION_DASH_DAMAGE, currentVampire);
                     }
 
-                    if (executed || player.isDead() || player.getHealth() <= 0.0D) {
+                    if (player.isDead() || player.getHealth() <= 0.0D) {
                         healVampire(Math.max(1.0D, getMaxHealth(currentVampire) * 0.50D));
                     } else {
                         healVampire(Math.max(0.5D, getMaxHealth(currentVampire) * 0.10D));
@@ -2087,6 +2088,7 @@ public final class VampireNPC {
         setNpcInvisible(200);
         npc.getNavigator().cancelNavigation();
         escapeBat = (Bat) world.spawnEntity(start, EntityType.BAT);
+        EventProps.temporary(escapeBat);
         escapeBat.setCustomName(null);
         escapeBat.setCustomNameVisible(false);
         escapeBat.setAwake(true);

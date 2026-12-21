@@ -27,8 +27,6 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Bat;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.EntityType;
-import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Zombie;
 import org.bukkit.util.RayTraceResult;
@@ -605,6 +603,15 @@ public final class NPCManager {
             }
         }
         return count;
+    }
+
+    /** Returns whether another special enemy fits near this player without crowding the fight. */
+    public boolean hasRoomNear(Player player) {
+        double radius = 96.0D;
+        return countVampiresNear(player, radius) + countClownsNear(player, radius)
+            + countZombiesNear(player, radius) + countWitchesNear(player, radius)
+            + countScarecrowsNear(player, radius) + countGhostsNear(player, radius)
+            + countWerewolvesNear(player, radius) < plugin.getConfigManager().getMaxEnemiesPerPlayer();
     }
 
     public int countVampiresNear(Player player, double radius) {

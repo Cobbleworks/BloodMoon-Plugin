@@ -9,7 +9,6 @@ import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.potion.PotionEffect;
@@ -32,20 +31,6 @@ public final class WitchNPC {
     private static final Particle.DustOptions DUST_GOLD    = new Particle.DustOptions(Color.fromRGB(255, 200,   0),  1.0F);
     private static final Particle.DustOptions DUST_PINK    = new Particle.DustOptions(Color.fromRGB(255,  90, 200),  0.9F);
 
-    // ─── Armor tier downgrade map (Netherite → Diamond → Iron → Gold → Leather)
-    private static final Map<Material, Material> ARMOR_TIER_DOWN = new HashMap<>();
-    static {
-        String[] slots = {"HELMET", "CHESTPLATE", "LEGGINGS", "BOOTS"};
-        String[] tiers = {"NETHERITE", "DIAMOND", "IRON", "GOLDEN", "LEATHER"};
-        for (String slot : slots) {
-            for (int i = 0; i < tiers.length - 1; i++) {
-                Material from = Material.matchMaterial(tiers[i]     + "_" + slot);
-                Material to   = Material.matchMaterial(tiers[i + 1] + "_" + slot);
-                if (from != null && to != null) ARMOR_TIER_DOWN.put(from, to);
-            }
-        }
-    }
-
     // ─── Enums ────────────────────────────────────────────────────────────────
     private enum WitchState { COMBAT, CASTING, DEAD }
     private enum WitchPhase { COMPOSED, WRATH, UNRAVELING }
@@ -53,11 +38,11 @@ public final class WitchNPC {
         // Signature
         SHARED_VESSEL, DEADLY_SPELL, HEX_CIRCLE, MIRROR_IMAGE,
         // Control
-        ARMOR_CURSE, FREEZING_SPELL, VOID_CAGE, CURSE_OF_SILENCE, SWITCHING_SPELL, INVENTORY_SPELL,
+        FREEZING_SPELL, VOID_CAGE, CURSE_OF_SILENCE, SWITCHING_SPELL,
         // Damage
         LIGHTNING_MARK, FIRE_SPELL, WILL_O_WISP, RAPID_FIRE, LIFE_DRAIN,
         // Utility / Summon
-        POTION_VOLLEY, RUNE_TRAPS, ZOMBIFYING
+        POTION_VOLLEY, RUNE_TRAPS
     }
 
     // ─── Fields ───────────────────────────────────────────────────────────────
@@ -381,10 +366,6 @@ public final class WitchNPC {
             return null;
         }
 
-        if (cooldowns.getOrDefault(WitchAbility.ARMOR_CURSE, 0) <= 0 && playerHasHeavyArmor(player)) {
-            return WitchAbility.ARMOR_CURSE;
-        }
-
         if (cooldowns.getOrDefault(WitchAbility.SHARED_VESSEL, 0) <= 0) {
             long nearby = player.getWorld().getPlayers().stream()
                 .filter(p -> !p.isDead())
@@ -408,7 +389,6 @@ public final class WitchNPC {
             List<WitchAbility> wrathPool = List.of(
                 WitchAbility.DEADLY_SPELL,
                 WitchAbility.HEX_CIRCLE,
-                WitchAbility.ARMOR_CURSE,
                 WitchAbility.VOID_CAGE,
                 WitchAbility.SWITCHING_SPELL,
                 WitchAbility.LIFE_DRAIN,
@@ -418,8 +398,7 @@ public final class WitchNPC {
                 WitchAbility.SHARED_VESSEL,
                 WitchAbility.FIRE_SPELL,
                 WitchAbility.POTION_VOLLEY,
-                WitchAbility.RUNE_TRAPS,
-                WitchAbility.ZOMBIFYING
+                WitchAbility.RUNE_TRAPS
             );
             List<WitchAbility> availableWrath = wrathPool.stream()
                 .filter(a -> cooldowns.getOrDefault(a, 0) <= 0)
@@ -450,9 +429,9 @@ public final class WitchNPC {
         for (WitchAbility a : available) {
             int weight = switch (a) {
                 case SHARED_VESSEL, DEADLY_SPELL, HEX_CIRCLE, MIRROR_IMAGE -> 1;
-                case ARMOR_CURSE, FREEZING_SPELL, VOID_CAGE, CURSE_OF_SILENCE, SWITCHING_SPELL, INVENTORY_SPELL -> 2;
+                case FREEZING_SPELL, VOID_CAGE, CURSE_OF_SILENCE, SWITCHING_SPELL -> 2;
                 case LIGHTNING_MARK, FIRE_SPELL, WILL_O_WISP, RAPID_FIRE, LIFE_DRAIN -> 3;
-                case POTION_VOLLEY, RUNE_TRAPS, ZOMBIFYING -> 2;
+                case POTION_VOLLEY, RUNE_TRAPS -> 2;
             };
             for (int i = 0; i < weight; i++) pool.add(a);
         }
@@ -466,12 +445,10 @@ public final class WitchNPC {
             case DEADLY_SPELL     -> castDeadlySpell();
             case HEX_CIRCLE       -> castHexCircle();
             case MIRROR_IMAGE     -> castMirrorImage();
-            case ARMOR_CURSE      -> castArmorCurse();
             case FREEZING_SPELL   -> castFreezingSpell();
             case VOID_CAGE        -> castVoidCage();
             case CURSE_OF_SILENCE -> castCurseOfSilence();
             case SWITCHING_SPELL  -> castSwitchingSpell();
-            case INVENTORY_SPELL  -> castInventorySpell();
             case LIGHTNING_MARK   -> castLightningMark();
             case FIRE_SPELL       -> castFireSpell();
             case WILL_O_WISP      -> castWillOWisp();
@@ -479,19 +456,16 @@ public final class WitchNPC {
             case LIFE_DRAIN       -> castLifeDrain();
             case POTION_VOLLEY    -> castPotionVolley();
             case RUNE_TRAPS       -> castRuneTraps();
-            case ZOMBIFYING       -> castZombifying();
         }
         cooldowns.put(ability, switch (ability) {
             case SHARED_VESSEL    -> 400;
             case DEADLY_SPELL     -> 300;
             case HEX_CIRCLE       -> 250;
             case MIRROR_IMAGE     -> 320;
-            case ARMOR_CURSE      -> 280;
             case FREEZING_SPELL   -> 160;
             case VOID_CAGE        -> 200;
             case CURSE_OF_SILENCE -> 180;
             case SWITCHING_SPELL  -> 220;
-            case INVENTORY_SPELL  -> 240;
             case LIGHTNING_MARK   -> 140;
             case FIRE_SPELL       -> 100;
             case WILL_O_WISP      -> 160;
@@ -499,7 +473,6 @@ public final class WitchNPC {
             case LIFE_DRAIN       -> 200;
             case POTION_VOLLEY    -> 180;
             case RUNE_TRAPS       -> 280;
-            case ZOMBIFYING       -> 500;
         });
     }
 
@@ -539,12 +512,10 @@ public final class WitchNPC {
                 world.spawnParticle(Particle.SMOKE, base, 6, 0.3, 0.3, 0.3, 0.03);
                 if (stateTicks % 7 == 0) world.playSound(base, Sound.ENTITY_ENDERMAN_TELEPORT, 0.3F, 1.5F);
             }
-            case ARMOR_CURSE -> world.spawnParticle(Particle.DUST, base, 8, 0.35, 0.25, 0.35, 0, DUST_BLACK);
             case FREEZING_SPELL -> world.spawnParticle(Particle.DUST, base, 8, 0.25, 0.25, 0.25, 0, DUST_FROST);
             case VOID_CAGE -> world.spawnParticle(Particle.DUST, base, 8, 0.35, 0.2, 0.35, 0, DUST_VIOLET);
             case CURSE_OF_SILENCE -> world.spawnParticle(Particle.DUST, base, 8, 0.3, 0.2, 0.3, 0, DUST_BLACK);
             case SWITCHING_SPELL -> world.spawnParticle(Particle.WITCH, base, 6, 0.2, 0.2, 0.2, 0.01);
-            case INVENTORY_SPELL -> world.spawnParticle(Particle.DUST, base, 8, 0.35, 0.25, 0.35, 0, DUST_PINK);
             case LIGHTNING_MARK -> world.spawnParticle(Particle.DUST, base, 8, 0.3, 0.2, 0.3, 0, DUST_GOLD);
             case FIRE_SPELL -> world.spawnParticle(Particle.DUST, base, 8, 0.3, 0.2, 0.3, 0, DUST_AMBER);
             case WILL_O_WISP -> world.spawnParticle(Particle.SOUL_FIRE_FLAME, base, 6, 0.25, 0.25, 0.25, 0.01);
@@ -555,7 +526,6 @@ public final class WitchNPC {
             }
             case POTION_VOLLEY -> world.spawnParticle(Particle.WITCH, base, 8, 0.3, 0.2, 0.3, 0.02);
             case RUNE_TRAPS -> world.spawnParticle(Particle.DUST, base, 8, 0.35, 0.2, 0.35, 0, DUST_VIOLET);
-            case ZOMBIFYING -> world.spawnParticle(Particle.SMOKE, base, 8, 0.35, 0.25, 0.35, 0.02);
         }
     }
 
@@ -790,12 +760,10 @@ public final class WitchNPC {
         world.playSound(base, Sound.ENTITY_ENDERMAN_TELEPORT, 0.9F, 1.3F);
         world.spawnParticle(Particle.SMOKE, base.clone().add(0, 1, 0), 25, 0.4, 0.4, 0.4, 0.04);
 
-        List<LivingEntity> sources = findMirrorSources(base, 28.0D);
         for (int i = 0; i < 2; i++) {
             Location spawnLoc = base.clone().add(randomDouble(-4.0D, 4.0D), 0.0D, randomDouble(-4.0D, 4.0D));
             spawnLoc.setY(world.getHighestBlockYAt(spawnLoc) + 1.0D);
-            LivingEntity source = i < sources.size() ? sources.get(i) : null;
-            spawnMirrorClone(source, spawnLoc, registry, caster);
+            spawnMirrorClone(spawnLoc, registry, caster);
         }
 
         BukkitRunnable cloneTask = new BukkitRunnable() {
@@ -820,17 +788,13 @@ public final class WitchNPC {
                         continue;
                     }
 
-                    if (clone instanceof LivingEntity) {
-                        Vector dir = victim.getLocation().toVector().subtract(clone.getLocation().toVector());
-                        if (dir.lengthSquared() > 0.001D) {
-                            Vector move = dir.normalize().multiply(0.28D);
-                            clone.setVelocity(new Vector(move.getX(), Math.max(-0.08D, clone.getVelocity().getY()), move.getZ()));
-                            Location look = clone.getLocation();
-                            look.setDirection(dir);
-                            clone.teleport(look, PlayerTeleportEvent.TeleportCause.PLUGIN);
-                        }
-                    } else {
-                        steerCloneAggression(clone, victim);
+                    Vector dir = victim.getLocation().toVector().subtract(clone.getLocation().toVector());
+                    if (dir.lengthSquared() > 0.001D) {
+                        Vector move = dir.normalize().multiply(0.28D);
+                        clone.setVelocity(new Vector(move.getX(), Math.max(-0.08D, clone.getVelocity().getY()), move.getZ()));
+                        Location look = clone.getLocation();
+                        look.setDirection(dir);
+                        clone.teleport(look, PlayerTeleportEvent.TeleportCause.PLUGIN);
                     }
 
                     World cw = clone.getWorld();
@@ -846,116 +810,25 @@ public final class WitchNPC {
         cloneTask.runTaskTimer(plugin, 1L, 1L);
     }
 
-    private List<LivingEntity> findMirrorSources(Location origin, double range) {
-        World world = origin.getWorld();
-        if (world == null) {
-            return Collections.emptyList();
-        }
-        List<LivingEntity> candidates = new ArrayList<>();
-        LivingEntity self = getLivingEntity();
-        double radiusSq = range * range;
-        for (LivingEntity entity : world.getLivingEntities()) {
-            if (entity == null || !entity.isValid() || entity.isDead()) {
-                continue;
-            }
-            if (entity.equals(self) || entity instanceof ArmorStand || entity.hasMetadata("bloodmoon-witch-clone")) {
-                continue;
-            }
-            if (entity.getLocation().distanceSquared(origin) > radiusSq) {
-                continue;
-            }
-            candidates.add(entity);
-        }
-        Collections.shuffle(candidates, random);
-        if (candidates.size() > 2) {
-            return new ArrayList<>(candidates.subList(0, 2));
-        }
-        return candidates;
-    }
-
-    private void spawnMirrorClone(LivingEntity source, Location spawnLoc, BlockfolkBridge registry, LivingEntity caster) {
-        LivingEntity cloneEntity = null;
-
-        if (source instanceof Player sourcePlayer) {
-            cloneEntity = spawnPlayerMirrorClone(sourcePlayer.getName(), spawnLoc, registry);
-        } else if (source != null) {
-            cloneEntity = spawnMobMirrorClone(source, spawnLoc);
-        }
-
-        if (cloneEntity == null) {
-            String fallbackSkin = plugin.getConfigManager().getWitchSkinName();
-            cloneEntity = spawnPlayerMirrorClone((fallbackSkin == null || fallbackSkin.isBlank()) ? npc.getName() : fallbackSkin, spawnLoc, registry);
-        }
-
-        if (cloneEntity == null) {
+    /** Copies look exactly like the witch: same configured skin, no name, no health bar of their own. */
+    private void spawnMirrorClone(Location spawnLoc, BlockfolkBridge registry, LivingEntity caster) {
+        BlockfolkNpc cloneNpc = registry.createNpc(npc.getName());
+        cloneNpc.setProtected(false);
+        cloneNpc.setSkin(plugin.getConfigManager().getWitchSkinName(),
+            plugin.getConfigManager().getWitchSkinTexture(), plugin.getConfigManager().getWitchSkinSignature());
+        cloneNpc.spawn(spawnLoc);
+        if (!(cloneNpc.getEntity() instanceof LivingEntity cloneEntity)) {
+            cloneNpc.destroy();
             return;
         }
-
+        cloneNpcs.add(cloneNpc);
+        hideNameplate(cloneEntity);
         cloneEntity.setSilent(true);
         cloneEntity.setCollidable(false);
         cloneEntity.setMetadata("bloodmoon-witch-clone", new FixedMetadataValue(plugin, npc.getId()));
         cloneEntity.setMetadata("bloodmoon-witch-clone-caster", new FixedMetadataValue(plugin, caster.getUniqueId().toString()));
         clones.add(cloneEntity);
         cloneEntity.getWorld().spawnParticle(Particle.DUST, spawnLoc.clone().add(0, 1, 0), 18, 0.3, 0.4, 0.3, 0.0D, DUST_VIOLET);
-    }
-
-    private LivingEntity spawnPlayerMirrorClone(String skinName, Location spawnLoc, BlockfolkBridge registry) {
-        BlockfolkNpc cloneNpc = registry.createNpc(npc.getName());
-        cloneNpc.setProtected(false);
-        cloneNpc.spawn(spawnLoc);
-
-        cloneNpc.setSkin(skinName, null, null);
-
-        if (!(cloneNpc.getEntity() instanceof LivingEntity cloneEntity)) {
-            try { cloneNpc.despawn(); } catch (Exception ignored) {}
-            try { cloneNpc.destroy(); } catch (Exception ignored) {}
-            return null;
-        }
-
-        cloneNpcs.add(cloneNpc);
-
-        // Cap player clone health to 12 HP so it isn't too tanky
-        var maxHpAttr = cloneEntity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
-        if (maxHpAttr != null) {
-            maxHpAttr.setBaseValue(12.0D);
-        }
-        cloneEntity.setHealth(12.0D);
-
-        return cloneEntity;
-    }
-
-    private LivingEntity spawnMobMirrorClone(LivingEntity source, Location spawnLoc) {
-        try {
-            Entity spawned = spawnLoc.getWorld().spawnEntity(spawnLoc, source.getType());
-            if (!(spawned instanceof LivingEntity cloneEntity)) {
-                spawned.remove();
-                return null;
-            }
-            if (source.getCustomName() != null) {
-                cloneEntity.setCustomName(source.getCustomName());
-                cloneEntity.setCustomNameVisible(source.isCustomNameVisible());
-            }
-            if (cloneEntity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()) != null) {
-                cloneEntity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()).setBaseValue(18.0D);
-                cloneEntity.setHealth(18.0D);
-            }
-            return cloneEntity;
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private void steerCloneAggression(LivingEntity clone, Player victim) {
-        if (clone instanceof Mob mob) {
-            mob.setTarget(victim);
-        } else if (clone instanceof Wolf wolf) {
-            wolf.setTarget(victim);
-        } else {
-            Vector direction = victim.getLocation().toVector().subtract(clone.getLocation().toVector());
-            if (direction.lengthSquared() > 0.001D) {
-                clone.setVelocity(direction.normalize().multiply(0.30D));
-            }
-        }
     }
 
     private void clearMirrorClones() {
@@ -973,71 +846,6 @@ public final class WitchNPC {
     }
 
     // ─── CONTROL ABILITIES ────────────────────────────────────────────────────
-
-    /** Armor Curse – black mist at player's location degrades armor tier-by-tier while inside. */
-    private void castArmorCurse() {
-        Player player = ensureTarget(30.0D);
-        if (player == null) return;
-        Location mistCenter = player.getLocation().clone();
-        World world = mistCenter.getWorld();
-        if (world == null) return;
-        double mistRadius = 3.5D;
-        world.playSound(mistCenter, Sound.ENTITY_WITHER_AMBIENT, 0.7F, 1.6F);
-        BukkitRunnable task = new BukkitRunnable() {
-            int t = 0;
-            @Override public void run() {
-                t++;
-                if (t > 220 || isDead()) { cancel(); return; }
-                // Black mist visual
-                if (t % 3 == 0) {
-                    for (int i = 0; i < 8; i++) {
-                        double dx = randomDouble(-mistRadius, mistRadius);
-                        double dz = randomDouble(-mistRadius, mistRadius);
-                        if (dx * dx + dz * dz > mistRadius * mistRadius) continue;
-                        world.spawnParticle(Particle.SMOKE, mistCenter.clone().add(dx, random.nextDouble() * 1.5D, dz), 1, 0.1, 0.05, 0.1, 0.003);
-                        world.spawnParticle(Particle.DUST,  mistCenter.clone().add(dx, random.nextDouble() * 1.0D, dz), 1, 0, 0, 0, 0, DUST_BLACK);
-                    }
-                }
-                // Armor degradation every 30 ticks while player is in mist
-                if (t % 30 == 0) {
-                    for (Player p : world.getPlayers()) {
-                        if (!p.isDead() && p.getLocation().distanceSquared(mistCenter) <= mistRadius * mistRadius) {
-                            degradeArmor(p, world);
-                        }
-                    }
-                }
-            }
-        };
-        tasks.add(task);
-        task.runTaskTimer(plugin, 1L, 1L);
-    }
-
-    private void degradeArmor(Player player, World world) {
-        ItemStack[] armor = player.getInventory().getArmorContents();
-        boolean degraded = false;
-        for (int i = 0; i < armor.length; i++) {
-            ItemStack piece = armor[i];
-            if (piece == null || piece.getType().isAir()) continue;
-            Material down = ARMOR_TIER_DOWN.get(piece.getType());
-            if (down == null) continue;
-            ItemStack replacement = new ItemStack(down, 1);
-            ItemMeta newMeta = replacement.getItemMeta();
-            if (newMeta != null && piece.getItemMeta() != null) {
-                piece.getItemMeta().getEnchants().forEach((ench, level) -> newMeta.addEnchant(ench, level, true));
-                replacement.setItemMeta(newMeta);
-            }
-            armor[i] = replacement;
-            degraded  = true;
-        }
-        if (degraded) {
-            player.getInventory().setArmorContents(armor);
-            world.spawnParticle(Particle.CRIT, player.getLocation().add(0, 1, 0), 12, 0.3, 0.3, 0.3, 0.05);
-            world.playSound(player.getLocation(), Sound.ENTITY_ITEM_BREAK, 0.9F, 0.8F);
-            if (plugin.hasBossMessages(player.getUniqueId())) {
-                player.sendMessage("\u00a75Your armor has been cursed by the witch!");
-            }
-        }
-    }
 
     /** Freezing Spell – slow icy projectile; flash-freezes target for 2 s on contact. */
     private void castFreezingSpell() {
@@ -1178,68 +986,6 @@ public final class WitchNPC {
         followUp.runTaskLater(plugin, 8L);
     }
 
-    /** Inventory Spell – large slow projectile that scatters the player's entire inventory on impact. */
-    private void castInventorySpell() {
-        Player player = ensureTarget(32.0D);
-        LivingEntity caster = getLivingEntity();
-        if (player == null || caster == null) return;
-        Location from = caster.getEyeLocation();
-        World world = from.getWorld();
-        if (world == null) return;
-        world.playSound(from, Sound.ENTITY_WITCH_THROW, 1.0F, 0.6F);
-        Vector vel = player.getEyeLocation().toVector().subtract(from.toVector()).normalize().multiply(0.22D);
-        Location[] pos = { from.clone() };
-        BukkitRunnable task = new BukkitRunnable() {
-            int t = 0;
-            @Override public void run() {
-                t++;
-                if (t > 120 || isDead()) { cancel(); return; }
-                pos[0].add(vel);
-                world.spawnParticle(Particle.WITCH,  pos[0], 4, 0.15, 0.15, 0.15, 0.01);
-                world.spawnParticle(Particle.DUST,   pos[0], 2, 0.10, 0.10, 0.10, 0, DUST_VIOLET);
-                for (Player p : world.getPlayers()) {
-                    if (!p.isDead() && p.getLocation().add(0, 1, 0).distanceSquared(pos[0]) <= 1.5D) {
-                        scatterInventory(p);
-                        p.damage(3.5D, caster);
-                        world.spawnParticle(Particle.FIREWORK, pos[0], 20, 0.3, 0.3, 0.3, 0.05);
-                        world.playSound(pos[0], Sound.ENTITY_WITCH_THROW, 1.0F, 0.4F);
-                        cancel(); return;
-                    }
-                }
-                if (pos[0].getBlock().getType().isSolid()) { cancel(); }
-            }
-        };
-        tasks.add(task);
-        task.runTaskTimer(plugin, 1L, 1L);
-    }
-
-    private void scatterInventory(Player player) {
-        World world = player.getWorld();
-        Location center = player.getLocation();
-        List<ItemStack> items = new ArrayList<>();
-        for (ItemStack item : player.getInventory().getContents()) {
-            if (item != null && !item.getType().isAir()) items.add(item.clone());
-        }
-        for (ItemStack item : player.getInventory().getArmorContents()) {
-            if (item != null && !item.getType().isAir()) items.add(item.clone());
-        }
-        ItemStack offhand = player.getInventory().getItemInOffHand();
-        if (!offhand.getType().isAir()) items.add(offhand.clone());
-        player.getInventory().clear();
-        player.getInventory().setArmorContents(new ItemStack[4]);
-        player.getInventory().setItemInOffHand(null);
-        for (ItemStack item : items) {
-            Location dropLoc = center.clone().add(randomDouble(-4, 4), 0.3D, randomDouble(-4, 4));
-            Item dropped = world.dropItem(dropLoc, item);
-            dropped.setVelocity(new Vector(
-                randomDouble(-0.3, 0.3),
-                0.3D + random.nextDouble() * 0.3D,
-                randomDouble(-0.3, 0.3)));
-        }
-        world.playSound(center, Sound.ENTITY_ITEM_PICKUP, 1.0F, 0.4F);
-        world.spawnParticle(Particle.WITCH, center.clone().add(0, 1, 0), 20, 0.5, 0.5, 0.5, 0.02);
-    }
-
     // ─── DAMAGE ABILITIES ─────────────────────────────────────────────────────
 
     /** Lightning Mark – glowing sigils on 2-4 blocks near player; delayed energy strike, area damage + ignition. */
@@ -1268,7 +1014,6 @@ public final class WitchNPC {
                 if (t >= 50) {
                     for (Location mark : marks) {
                         world.strikeLightningEffect(mark);
-                        world.getBlockAt(mark.getBlockX(), mark.getBlockY() - 1, mark.getBlockZ()).setType(Material.FIRE);
                         world.spawnParticle(Particle.CRIT, mark.clone().add(0, 0.5, 0), 25, 0.5, 0.8, 0.5, 0.1);
                         for (Player p : world.getPlayers()) {
                             if (!p.isDead() && p.getLocation().distanceSquared(mark) <= 9.0D) {
@@ -1521,46 +1266,6 @@ public final class WitchNPC {
         }
     }
 
-    /** Zombifying – channels briefly then corrupts nearby villagers into hostile Zombie Villagers. */
-    private void castZombifying() {
-        Location casterLoc = getCurrentLocation();
-        World world = casterLoc.getWorld();
-        if (world == null) return;
-        List<Villager> villagers = new ArrayList<>();
-        for (Entity e : world.getNearbyEntities(casterLoc, 20, 10, 20)) {
-            if (e instanceof Villager v && !v.isDead()) villagers.add(v);
-        }
-        if (villagers.isEmpty()) return;
-        world.playSound(casterLoc, Sound.ENTITY_WITHER_SPAWN, 0.6F, 1.8F);
-        for (Villager villager : villagers) {
-            BukkitRunnable channelFx = new BukkitRunnable() {
-                int t = 0;
-                @Override public void run() {
-                    t++;
-                    if (t > 30 || !villager.isValid()) { cancel(); return; }
-                    villager.getWorld().spawnParticle(Particle.DUST,  villager.getLocation().add(0, 1, 0),   6, 0.3, 0.4, 0.3, 0, DUST_BLACK);
-                    villager.getWorld().spawnParticle(Particle.SMOKE, villager.getLocation().add(0, 0.5, 0), 3, 0.2, 0.2, 0.2, 0.02);
-                }
-            };
-            tasks.add(channelFx);
-            channelFx.runTaskTimer(plugin, 1L, 1L);
-            BukkitRunnable convert = new BukkitRunnable() {
-                @Override public void run() {
-                    if (!villager.isValid() || isDead()) return;
-                    Location vl = villager.getLocation();
-                    villager.remove();
-                    ZombieVillager zv = (ZombieVillager) vl.getWorld().spawnEntity(vl, EntityType.ZOMBIE_VILLAGER);
-                    Player nearest = findNearestPlayer(vl, 40.0D);
-                    if (nearest != null) zv.setTarget(nearest);
-                    vl.getWorld().playSound(vl, Sound.ENTITY_ZOMBIE_VILLAGER_CONVERTED, 1.0F, 0.9F);
-                    vl.getWorld().spawnParticle(Particle.SMOKE, vl.clone().add(0, 1, 0), 20, 0.3, 0.4, 0.3, 0.03);
-                }
-            };
-            tasks.add(convert);
-            convert.runTaskLater(plugin, 30L);
-        }
-    }
-
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /** Short-range evasive warp used during combat to make the witch difficult to target. */
@@ -1650,18 +1355,6 @@ public final class WitchNPC {
 
     private void reduceCooldowns(double factor) {
         cooldowns.replaceAll((k, v) -> Math.max(0, (int) Math.round(v * factor)));
-    }
-
-    private boolean playerHasHeavyArmor(Player player) {
-        ItemStack[] armor = player.getInventory().getArmorContents();
-        for (ItemStack piece : armor) {
-            if (piece == null || piece.getType().isAir()) continue;
-            String name = piece.getType().name();
-            if (name.startsWith("NETHERITE_") || name.startsWith("DIAMOND_")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Reflects an incoming arrow back at the shooter at high speed. */

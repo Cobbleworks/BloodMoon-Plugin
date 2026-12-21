@@ -1,5 +1,6 @@
 bloodmoon:
   chance: 24
+  max-enemies-per-player: 3  # Upper limit for all special enemies together around one player
   worlds:
     - world
 

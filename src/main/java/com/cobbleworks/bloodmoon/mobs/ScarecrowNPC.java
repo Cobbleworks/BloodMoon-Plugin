@@ -3,10 +3,9 @@ package com.cobbleworks.bloodmoon.mobs;
 import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.*;
 import org.bukkit.*;
-import org.bukkit.block.Block;
-import org.bukkit.block.data.Ageable;
 import org.bukkit.entity.Bat;
 import org.bukkit.entity.*;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -37,8 +36,15 @@ public final class ScarecrowNPC {
     private enum ScarecrowPhase { WATCHER, HARVESTER, JUDGEMENT }
     private static final int STALKING_TICKS = 40;
     private static final long FEAR_MARK_DURATION_MS = 7000L;
+    private static final double DRAIN_RANGE = 9.0D;
+    private static final int DRAIN_INTERVAL_TICKS = 10;
+    private static final double DRAIN_BREAK_DAMAGE = 12.0D;
+    private static final double DRAIN_HEAL_CAP = 0.10D;
+    private static final int SLUMP_TICKS = 50;
+    private static final double SLUMP_DAMAGE_MULTIPLIER = 1.25D;
+    private static final double REAP_FINISHER_DAMAGE = 12.0D;
     private enum ScarecrowAbility {
-        FEAR, DRAIN, BLOOM, REAP, FIREBALLS, PHANTOM, CROWSTORM, DARK_WIND, HIGH_JUMP
+        FEAR, DRAIN, REAP, FIREBALLS, PHANTOM, CROWSTORM, DARK_WIND, HIGH_JUMP
     }
 
     // ─── Fields ───────────────────────────────────────────────────────────────
@@ -50,7 +56,7 @@ public final class ScarecrowNPC {
     private final Map<ScarecrowAbility, Integer> abilityUseCounts = new EnumMap<>(ScarecrowAbility.class);
     private final List<BukkitRunnable> tasks = new ArrayList<>();
     private final List<Bat> stormBats = new ArrayList<>();
-    private final List<Location> witherRoseLocations = new ArrayList<>();
+    private final EventProps props;
     private final Map<UUID, Long> fearMarks = new HashMap<>();
     private final Map<Location, Integer> cinderPatches = new HashMap<>();
 
@@ -71,13 +77,16 @@ public final class ScarecrowNPC {
     private boolean harvesterTriggered;
     private boolean judgementTriggered;
 
-    // Fearmonger: each wheat crop consumed grants +10% damage
-    private int fearmongerStacks = 0;
+    // Harvest Drain: breaking it early leaves him slumped and open.
+    private boolean draining;
+    private double drainDamageTaken;
+    private int slumpTicks;
 
     // ─── Constructor ──────────────────────────────────────────────────────────
     public ScarecrowNPC(BloodMoonPlugin plugin, BlockfolkNpc npc, Location spawnLocation, Player initialTarget) {
         this.plugin = plugin;
         this.npc = npc;
+        this.props = new EventProps(plugin);
         this.spawnLocation = spawnLocation.clone();
         this.target = initialTarget;
         this.lastKnownLocation = spawnLocation.clone();
@@ -124,7 +133,8 @@ public final class ScarecrowNPC {
         target = player;
     }
 
-    public void onTakeDamage() {
+    public void onTakeDamage(double damage) {
+        if (draining) drainDamageTaken += damage;
         LivingEntity entity = getLivingEntity();
         if (entity == null) {
             return;
@@ -156,7 +166,6 @@ public final class ScarecrowNPC {
         cancelTasks();
         stormBats.forEach(b -> { if (b.isValid()) b.remove(); });
         stormBats.clear();
-        cleanupWitherRoses();
         Location death = getCurrentLocation();
         World world = death.getWorld();
         if (world != null) {
@@ -185,7 +194,6 @@ public final class ScarecrowNPC {
         cancelTasks();
         stormBats.forEach(b -> { if (b.isValid()) b.remove(); });
         stormBats.clear();
-        cleanupWitherRoses();
         LivingEntity scarecrowEntity = getLivingEntity();
         if (scarecrowEntity != null) {
             plugin.getOverheadHealthBarManager().removeBar(scarecrowEntity.getUniqueId());
@@ -257,12 +265,18 @@ public final class ScarecrowNPC {
         if (state == ScarecrowState.CASTING) { tickCasting(); return; }
         if (state != ScarecrowState.COMBAT) return;
 
+        if (slumpTicks > 0) {
+            slumpTicks--;
+            if (slumpTicks % 5 == 0) {
+                Location loc = getCurrentLocation();
+                loc.getWorld().spawnParticle(Particle.DUST, loc.clone().add(0, 1.8D, 0), 4, 0.25D, 0.1D, 0.25D, 0D, DUST_AMBER);
+            }
+            return;
+        }
+
         Player player = ensureTarget(48.0D);
         if (player == null) { player = findNearestPlayer(getCurrentLocation(), 48.0D); target = player; }
         if (player == null) return;
-
-        // Passive: Fearmonger – consume nearby mature wheat crops
-        if (stateTicks % 40 == 0) tickFearmonger();
 
         runCombatMovementPattern(player);
         npc.faceLocation(player.getEyeLocation());
@@ -322,7 +336,6 @@ public final class ScarecrowNPC {
         switch (pending) {
             case FEAR       -> animateFear(player);
             case DRAIN      -> animateDrain(player);
-            case BLOOM      -> animateBloom(player);
             case REAP       -> animateReap(player);
             case FIREBALLS  -> animateFireballs(player);
             case PHANTOM    -> animatePhantom(player);
@@ -338,10 +351,6 @@ public final class ScarecrowNPC {
 
     private void animateDrain(LivingEntity player) {
         if (stateTicks % 2 == 0) playBlockfolkAnimation(player, "ARM_SWING");
-    }
-
-    private void animateBloom(LivingEntity player) {
-        if (stateTicks % 4 == 0) playBlockfolkAnimation(player, "ARM_SWING");
     }
 
     private void animateReap(LivingEntity player) {
@@ -404,12 +413,6 @@ public final class ScarecrowNPC {
                 world.spawnParticle(Particle.DUST,  loc.clone().add(0, 1.0D, 0), 16, 0.4D, 0.5D, 0.4D, 0D, DUST_GREEN);
                 world.spawnParticle(Particle.BLOCK, loc.clone().add(0, 0.2D, 0), 12, 0.4D, 0.1D, 0.4D, Material.MOSS_BLOCK.createBlockData());
             }
-            case BLOOM -> {
-                world.playSound(loc, Sound.BLOCK_GRASS_PLACE, 0.9F, 0.5F);
-                world.playSound(loc, Sound.ENTITY_SKELETON_AMBIENT, 0.6F, 0.7F);
-                world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0), 12, 0.35D, 0.4D, 0.35D, 0D, DUST_BLACK);
-                world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0),  6, 0.25D, 0.3D, 0.25D, 0D, DUST_GREEN);
-            }
             case REAP -> {
                 world.playSound(loc, Sound.ITEM_TRIDENT_THROW,    0.9F, 0.55F);
                 world.playSound(loc, Sound.ENTITY_SKELETON_AMBIENT, 0.7F, 0.65F);
@@ -459,7 +462,6 @@ public final class ScarecrowNPC {
         switch (pending) {
             case FEAR      -> spawnFearCastingParticles(base, world);
             case DRAIN     -> spawnDrainCastingParticles(base, world);
-            case BLOOM     -> spawnBloomCastingParticles(base, world);
             case REAP      -> spawnReapCastingParticles(base, world);
             case FIREBALLS -> spawnFireballsCastingParticles(base, world);
             case PHANTOM   -> spawnPhantomCastingParticles(base, world);
@@ -494,14 +496,6 @@ public final class ScarecrowNPC {
             world.spawnParticle(Particle.DUST, base, 6, 0.22D, 0.35D, 0.22D, 0D, DUST_GREEN);
             world.spawnParticle(Particle.DUST, base.clone().add(0, 0.2D, 0), 3, 0.15D, 0.25D, 0.15D, 0D, DUST_WHITE);
         }
-    }
-
-    private void spawnBloomCastingParticles(Location base, World world) {
-        double a = stateTicks * 0.28D;
-        world.spawnParticle(Particle.DUST, base.clone().add(Math.cos(a) * 0.55D, 0.05D, Math.sin(a) * 0.55D),
-            3, 0.1D, 0.1D, 0.1D, 0D, DUST_BLACK);
-        world.spawnParticle(Particle.DUST, base.clone().add(Math.cos(a + Math.PI) * 0.55D, 0.05D, Math.sin(a + Math.PI) * 0.55D),
-            2, 0.08D, 0.08D, 0.08D, 0D, DUST_GREEN);
     }
 
     private void spawnReapCastingParticles(Location base, World world) {
@@ -609,12 +603,11 @@ public final class ScarecrowNPC {
         double healthFraction = entity.getHealth() / (entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()) != null
             ? entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()).getValue() : 40.0D);
 
-        // Ambient straw wisps — intensify with more fearmonger stacks
-        int stackBonus = Math.min(fearmongerStacks / 3, 5);
+        // Ambient straw wisps
         world.spawnParticle(Particle.DUST,
             loc.clone().add((random.nextDouble() - 0.5D) * 0.5D, 1.0D + random.nextDouble() * 0.5D,
                 (random.nextDouble() - 0.5D) * 0.5D),
-            2 + stackBonus, 0.1D, 0.06D, 0.1D, 0D, DUST_BONE);
+            2, 0.1D, 0.06D, 0.1D, 0D, DUST_BONE);
 
         // Dark wisps at low health
         if (healthFraction < 0.4D) {
@@ -622,13 +615,6 @@ public final class ScarecrowNPC {
                 loc.clone().add((random.nextDouble() - 0.5D) * 0.4D, 0.8D + random.nextDouble() * 0.4D,
                     (random.nextDouble() - 0.5D) * 0.4D),
                 2, 0.08D, 0.05D, 0.08D, 0D, DUST_DARK);
-        }
-        // Fearmonger aura — orange glow when stacks are high
-        if (fearmongerStacks >= 5) {
-            world.spawnParticle(Particle.DUST,
-                loc.clone().add((random.nextDouble() - 0.5D) * 0.35D, 1.1D + random.nextDouble() * 0.3D,
-                    (random.nextDouble() - 0.5D) * 0.35D),
-                1, 0.05D, 0.04D, 0.05D, 0D, DUST_AMBER);
         }
     }
 
@@ -694,7 +680,7 @@ public final class ScarecrowNPC {
         for (ScarecrowAbility a : available) {
             int weight = switch (a) {
                 case FEAR, DRAIN -> 1;
-                case BLOOM, REAP -> 2;
+                case REAP -> 2;
                 case FIREBALLS, DARK_WIND, CROWSTORM -> 4;
                 case PHANTOM, HIGH_JUMP -> 2;
             };
@@ -708,7 +694,6 @@ public final class ScarecrowNPC {
         switch (ability) {
             case FEAR      -> castFear();
             case DRAIN     -> castDrain();
-            case BLOOM     -> castBloom();
             case REAP      -> castReap();
             case FIREBALLS -> castFireballs();
             case PHANTOM   -> castPhantom();
@@ -725,7 +710,6 @@ public final class ScarecrowNPC {
         cooldowns.put(ability, switch (ability) {
             case FEAR      -> 300;
             case DRAIN     -> 260;
-            case BLOOM     -> 180;
             case REAP      -> 200;
             case FIREBALLS -> 100;
             case PHANTOM   -> 180;
@@ -764,12 +748,6 @@ public final class ScarecrowNPC {
                     loc.clone().add(Math.cos(a) * 1.8D, 0.5D, Math.sin(a) * 1.8D),
                     1, 0.03D, 0.03D, 0.03D, 0D, DUST_AMBER);
             }
-            // Announce to nearby players
-            for (Player p : world.getPlayers()) {
-                if (p.getLocation().distanceSquared(loc) <= 900.0D && plugin.hasBossMessages(p.getUniqueId())) {
-                    p.sendMessage("§6§lThe Scarecrow enters the HARVESTER phase!");
-                }
-            }
         }
 
         if (!judgementTriggered && hpRatio <= 0.35D) {
@@ -792,7 +770,6 @@ public final class ScarecrowNPC {
             for (Player p : world.getPlayers()) {
                 if (p.getLocation().distanceSquared(loc) <= 900.0D) {
                     p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 60, 0, false, true, true));
-                    p.sendMessage("§4§l☠ The Scarecrow enters JUDGEMENT — flee or perish! ☠");
                 }
             }
             // Expanding ring of fire
@@ -910,24 +887,41 @@ public final class ScarecrowNPC {
             player.setFireTicks(Math.max(player.getFireTicks(), 40));
         }
 
-        // Pumpkin head – save old helmet and restore after 4 seconds
-        ItemStack oldHelmet = player.getInventory().getHelmet();
-        player.getInventory().setHelmet(new ItemStack(Material.CARVED_PUMPKIN));
+        showPumpkinHead(player);
         world.playSound(player.getLocation(), Sound.BLOCK_PUMPKIN_CARVE, 0.8F, 1.0F);
         world.spawnParticle(Particle.DUST, player.getLocation().add(0, 2, 0), 14, 0.3, 0.2, 0.3, 0, DUST_CYAN);
+    }
 
-        BukkitRunnable restore = new BukkitRunnable() {
+    /** Puts a pumpkin over the player's head for everyone else. The real helmet is never touched. */
+    private void showPumpkinHead(Player player) {
+        var pumpkin = props.blockDisplay(player.getEyeLocation(), Material.CARVED_PUMPKIN.createBlockData(), 0.72F);
+        player.hideEntity(plugin, pumpkin);
+        BukkitRunnable follow = new BukkitRunnable() {
+            int age;
+
             @Override public void run() {
-                if (player.isOnline()) player.getInventory().setHelmet(oldHelmet);
+                age++;
+                if (age > 80 || !pumpkin.isValid() || !player.isOnline() || player.isDead()
+                        || player.getWorld() != pumpkin.getWorld()) {
+                    pumpkin.remove();
+                    cancel();
+                    return;
+                }
+                Location head = player.getEyeLocation();
+                // The carved side of the block faces north, so turn it towards the player's view.
+                head.setYaw(head.getYaw() + 180.0F);
+                head.setPitch(0.0F);
+                pumpkin.teleport(head);
             }
         };
-        tasks.add(restore);
-        restore.runTaskLater(plugin, 80L);
+        tasks.add(follow);
+        follow.runTaskTimer(plugin, 1L, 1L);
     }
 
     /**
      * Harvest Drain: roots the scarecrow in place and channels compact vine streams.
-     * All living entities caught in range are drained while the scarecrow heals for the same amount.
+     * Drains players only and heals half of the damage that really lands, up to a cap per channel.
+     * Dealing enough damage, stepping out of range, or breaking line of sight ends it early.
      */
     private void castDrain() {
         LivingEntity caster = getLivingEntity();
@@ -946,24 +940,31 @@ public final class ScarecrowNPC {
         world.spawnParticle(Particle.BLOCK, root.clone().add(0, 0.1, 0), 24, 0.45, 0.0, 0.45, 0.02, Material.MOSS_BLOCK.createBlockData());
         world.spawnParticle(Particle.DUST, root.clone().add(0, 1.0, 0), 18, 0.35, 0.45, 0.35, 0, DUST_GREEN);
 
+        draining = true;
+        drainDamageTaken = 0.0D;
         BukkitRunnable drain = new BukkitRunnable() {
             int t = 0;
+            boolean attached;
+            double healed;
+
+            private void finish(boolean broken) {
+                state = ScarecrowState.COMBAT;
+                stateTicks = 0;
+                castTicks = 0;
+                draining = false;
+                if (broken) startSlump();
+                cancel();
+            }
+
             @Override public void run() {
                 t++;
-                if (t > 100 || isDead()) {
-                    state = ScarecrowState.COMBAT;
-                    stateTicks = 0;
-                    castTicks = 0;
-                    cancel();
+                LivingEntity entity = getLivingEntity();
+                if (t > 100 || isDead() || entity == null) {
+                    finish(false);
                     return;
                 }
-
-                LivingEntity entity = getLivingEntity();
-                if (entity == null) {
-                    state = ScarecrowState.COMBAT;
-                    stateTicks = 0;
-                    castTicks = 0;
-                    cancel();
+                if (drainDamageTaken >= DRAIN_BREAK_DAMAGE) {
+                    finish(true);
                     return;
                 }
 
@@ -988,18 +989,16 @@ public final class ScarecrowNPC {
                 world.spawnParticle(Particle.DUST, casterLoc, 8, 0.28, 0.60, 0.28, 0, DUST_GREEN);
                 world.spawnParticle(Particle.BLOCK, entity.getLocation().clone().add(0, 0.08, 0), 5, 0.25, 0.0, 0.25, 0.01, Material.ROOTED_DIRT.createBlockData());
 
-                List<LivingEntity> connected = getDrainTargets(entity, 8.0D);
-                if (connected.isEmpty() && t > 25) {
-                    state = ScarecrowState.COMBAT;
-                    stateTicks = 0;
-                    castTicks = 0;
-                    cancel();
+                List<Player> connected = getDrainTargets(entity);
+                if (connected.isEmpty() && (attached || t > 25)) {
+                    finish(attached);
                     return;
                 }
+                attached |= !connected.isEmpty();
 
-                double totalHeal = 0;
+                double landed = 0;
                 int index = 0;
-                for (LivingEntity victim : connected) {
+                for (Player victim : connected) {
                     Location victimLoc = victim.getLocation().clone().add(0, victim.getHeight() * 0.6D, 0);
                     for (int strand = 0; strand < 3; strand++) {
                         double progress = ((t * 0.10D) + (strand * 0.22D) + (index * 0.11D)) % 1.0D;
@@ -1007,10 +1006,11 @@ public final class ScarecrowNPC {
                         world.spawnParticle(Particle.DUST, stream, 1, 0.02D, 0.03D, 0.02D, 0.0D, DUST_GREEN);
                     }
                     world.spawnParticle(Particle.DUST, victimLoc, 2, 0.10D, 0.10D, 0.10D, 0.0D, DUST_WHITE);
-                    if (t % 6 == 0) {
-                        double tickDamage = 1.0D;
-                        if (victim instanceof Player pv && isFearMarked(pv)) {
+                    if (t % DRAIN_INTERVAL_TICKS == 0) {
+                        double tickDamage = 1.5D;
+                        if (isFearMarked(victim)) {
                             tickDamage += 0.8D;
+                            victim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, false, true, true));
                         }
                         if (victim.getFireTicks() > 0) {
                             tickDamage += 0.6D;
@@ -1018,25 +1018,21 @@ public final class ScarecrowNPC {
                         if (phase == ScarecrowPhase.JUDGEMENT) {
                             tickDamage += 0.5D;
                         }
+                        double before = victim.getHealth() + victim.getAbsorptionAmount();
                         victim.damage(tickDamage, entity);
-                        totalHeal += tickDamage * 0.75D;
+                        // A totem can raise health, which must not count as damage.
+                        landed += Math.max(0.0D, before - victim.getHealth() - victim.getAbsorptionAmount());
                         world.spawnParticle(Particle.DUST, victimLoc, 3, 0.12, 0.12, 0.12, 0, DUST_WHITE);
-                        if (victim instanceof Player playerVictim) {
-                            playerVictim.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 25, 0, false, true, true));
-                            if (isFearMarked(playerVictim)) {
-                                playerVictim.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, false, true, true));
-                            }
-                        }
                     }
                     index++;
                 }
 
-                if (totalHeal > 0) {
-                    if (entity != null) {
-                        var hpAttr = entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
-                        double maxHp = hpAttr != null ? hpAttr.getValue() : 40.0D;
-                        entity.setHealth(Math.min(maxHp, entity.getHealth() + totalHeal));
-                    }
+                if (landed > 0 && !entity.isDead()) {
+                    var hpAttr = entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
+                    double maxHp = hpAttr != null ? hpAttr.getValue() : 40.0D;
+                    double heal = drainHeal(landed, healed, maxHp);
+                    healed += heal;
+                    entity.setHealth(Math.min(maxHp, entity.getHealth() + heal));
                 }
 
                 if (t % 12 == 0) {
@@ -1052,52 +1048,8 @@ public final class ScarecrowNPC {
     }
 
     /**
-     * Bloom: scatter wither roses in random positions around the target.
-     * Roses disappear after 7 seconds.
-     */
-    private void castBloom() {
-        Player tgt = target;
-        if (tgt == null || !tgt.isOnline()) return;
-        World world = tgt.getWorld();
-        world.playSound(tgt.getLocation(), Sound.BLOCK_GRASS_PLACE, 0.8F, 0.5F);
-        world.playSound(tgt.getLocation(), Sound.ITEM_FIRECHARGE_USE, 0.5F, 0.9F);
-        world.spawnParticle(Particle.DUST, tgt.getLocation().add(0, 0.5, 0), 22, 1.6, 0.3, 1.6, 0, DUST_BLACK);
-
-        List<Location> placed = new ArrayList<>();
-        for (int i = 0; i < 8 + random.nextInt(4); i++) {
-            double angle = random.nextDouble() * Math.PI * 2.0D;
-            double dist  = random.nextDouble() * 1.5D;
-            int bx = tgt.getLocation().getBlockX() + (int) Math.round(Math.cos(angle) * dist);
-            int bz = tgt.getLocation().getBlockZ() + (int) Math.round(Math.sin(angle) * dist);
-            int by = world.getHighestBlockYAt(bx, bz);
-            Block ground = world.getBlockAt(bx, by - 1, bz);
-            Block rose   = world.getBlockAt(bx, by, bz);
-            if (ground.getType().isSolid() && rose.getType() == Material.AIR) {
-                rose.setType(Material.WITHER_ROSE);
-                if (phase != ScarecrowPhase.WATCHER && rose.getRelative(0, 1, 0).getType().isAir()) {
-                    rose.getRelative(0, 1, 0).setType(Material.FIRE);
-                }
-                placed.add(rose.getLocation());
-                witherRoseLocations.add(rose.getLocation());
-                world.spawnParticle(Particle.DUST, rose.getLocation().add(0.5, 0.6, 0.5), 4, 0.2, 0.2, 0.2, 0, DUST_BLACK);
-            }
-        }
-
-        BukkitRunnable remove = new BukkitRunnable() {
-            @Override public void run() {
-                for (Location l : placed) {
-                    if (l.getBlock().getType() == Material.WITHER_ROSE) l.getBlock().setType(Material.AIR);
-                    witherRoseLocations.remove(l);
-                }
-            }
-        };
-        tasks.add(remove);
-        remove.runTaskLater(plugin, 140L); // 7 seconds
-    }
-
-    /**
      * Reap: half-moon sweep in front of the scarecrow (5-block radius).
-     * Targets below 15% HP are instantly killed. Others are slowed by 50% for 2 seconds.
+     * Targets below 15% HP take a heavy finishing hit that armour and totems still answer. Others are slowed by 50% for 2 seconds.
      */
     private void castReap() {
         LivingEntity caster = getLivingEntity();
@@ -1138,12 +1090,12 @@ public final class ScarecrowNPC {
 
             if (p.getHealth() / maxHp < 0.15D) {
                 // Finishing blow
-                p.setHealth(0);
+                p.damage(REAP_FINISHER_DAMAGE, caster);
                 world.playSound(p.getLocation(), Sound.ENTITY_WITHER_SHOOT, 0.9F, 0.5F);
                 world.spawnParticle(Particle.DUST, p.getLocation().add(0, 1, 0), 20, 0.4, 0.4, 0.4, 0, DUST_RED);
             } else {
                 p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 1, false, true, true));
-                double baseDamage = 5.0D + fearmongerStacks;
+                double baseDamage = 5.0D;
                 if (isFearMarked(p)) {
                     baseDamage += 3.5D;
                     fearMarks.remove(p.getUniqueId());
@@ -1192,7 +1144,9 @@ public final class ScarecrowNPC {
                 SmallFireball fb = from.getWorld().spawn(from, SmallFireball.class);
                 fb.setShooter(caster);
                 fb.setDirection(dir);
-                fb.setYield(phase == ScarecrowPhase.JUDGEMENT ? 0.8F : 0.5F);
+                fb.setYield(0.0F);
+                fb.setIsIncendiary(false);
+                fb.setPersistent(false);
                 if (isFearMarked(tgt)) {
                     tgt.setFireTicks(Math.max(tgt.getFireTicks(), 55));
                 }
@@ -1242,7 +1196,7 @@ public final class ScarecrowNPC {
                     world.spawnParticle(Particle.DUST, pos, 1, 0.03D, 0.03D, 0.03D, 0.0D, DUST_ORANGE);
 
                     if (pos.distanceSquared(aim) <= 1.15D) {
-                        tgt.damage(3.0D + fearmongerStacks * 0.25D, caster);
+                        tgt.damage(3.0D, caster);
                         tgt.setFireTicks(Math.max(tgt.getFireTicks(), 40));
                         tgt.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 50, 0, false, true, true));
                         markFear(tgt);
@@ -1321,7 +1275,7 @@ public final class ScarecrowNPC {
                     double radiusSq = DAMAGE_RADIUS * DAMAGE_RADIUS;
                     for (Player p : world.getPlayers()) {
                         if (p.isDead() || p.getLocation().distanceSquared(caster.getLocation()) > radiusSq) continue;
-                        p.damage(2.0D + fearmongerStacks * 0.15D, caster);
+                        p.damage(2.0D, caster);
                         p.setFireTicks(Math.max(p.getFireTicks(), 40));
                         world.spawnParticle(Particle.DUST,  p.getLocation().add(0, 1, 0), 6, 0.25, 0.3, 0.25, 0, DUST_AMBER);
                         world.spawnParticle(Particle.FLAME, p.getLocation().add(0, 1, 0), 5, 0.2,  0.2, 0.2,  0.02);
@@ -1366,7 +1320,7 @@ public final class ScarecrowNPC {
                 for (Player p : world.getPlayers()) {
                     if (p.isDead() || p.getLocation().distanceSquared(pos) > 1.5D) continue;
 
-                    double hitDamage = 4.5D + fearmongerStacks * 0.5D;
+                    double hitDamage = 4.5D;
                     if (isFearMarked(p)) {
                         hitDamage += 1.8D;
                     }
@@ -1437,7 +1391,7 @@ public final class ScarecrowNPC {
                 if (t % 10 == 0) {
                     for (Player p : world.getPlayers()) {
                         if (p.isDead() || p.getLocation().distanceSquared(center) > radius * radius) continue;
-                        p.damage(2.5D + fearmongerStacks * 0.2D, caster);
+                        p.damage(2.5D, caster);
                         p.setFireTicks(Math.max(p.getFireTicks(), 45));
                         p.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 30, 1, false, true, true));
                     }
@@ -1446,48 +1400,6 @@ public final class ScarecrowNPC {
         };
         tasks.add(ring);
         ring.runTaskTimer(plugin, 1L, 1L);
-    }
-
-    /**
-     * Fearmonger (passive): every 2 seconds, search nearby blocks for fully grown wheat.
-     * Each consumed crop heals 1 HP and adds 10% damage via BloodMoon combat damage scaling.
-     */
-    private void tickFearmonger() {
-        LivingEntity caster = getLivingEntity();
-        if (caster == null) return;
-        Location loc  = caster.getLocation();
-        World world   = loc.getWorld();
-        if (world == null) return;
-
-        int radius = 6;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                for (int dy = -2; dy <= 2; dy++) {
-                    Block block = world.getBlockAt(loc.getBlockX() + dx, loc.getBlockY() + dy, loc.getBlockZ() + dz);
-                    if (block.getType() != Material.WHEAT) continue;
-                    if (!(block.getBlockData() instanceof Ageable ageable)) continue;
-                    if (ageable.getAge() < ageable.getMaximumAge()) continue;
-
-                    block.setType(Material.AIR);
-                    fearmongerStacks++;
-
-                    // Fearmonger stacks scale the existing ability damage.
-
-                    var hpAttr = caster.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
-                    double maxHp = hpAttr != null ? hpAttr.getValue() : 40.0D;
-                    caster.setHealth(Math.min(maxHp, caster.getHealth() + 2.0D));
-
-                    world.spawnParticle(Particle.DUST, block.getLocation().add(0.5, 0.5, 0.5), 6, 0.3, 0.3, 0.3, 0, DUST_CYAN);
-                    world.playSound(block.getLocation(), Sound.BLOCK_CROP_BREAK, 0.7F, 1.2F);
-                    return; // one crop per check
-                }
-            }
-        }
-    }
-
-    /** Returns the total damage multiplier from Fearmonger stacks. */
-    public double getFearmongerMultiplier() {
-        return 1.0D + fearmongerStacks * 0.10D;
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -1528,13 +1440,7 @@ public final class ScarecrowNPC {
     private void cancelTasks() {
         for (BukkitRunnable t : tasks) { try { t.cancel(); } catch (Exception ignored) {} }
         tasks.clear();
-    }
-
-    private void cleanupWitherRoses() {
-        for (Location l : new ArrayList<>(witherRoseLocations)) {
-            if (l.getBlock().getType() == Material.WITHER_ROSE) l.getBlock().setType(Material.AIR);
-        }
-        witherRoseLocations.clear();
+        props.clear();
     }
 
     private void dropLoot(World world, Location location) {
@@ -1626,21 +1532,38 @@ public final class ScarecrowNPC {
         orb.setExperience(xp);
     }
 
-    private List<LivingEntity> getDrainTargets(LivingEntity caster, double radius) {
-        List<LivingEntity> targets = new ArrayList<>();
-        for (Entity nearby : caster.getNearbyEntities(radius, radius * 0.6D, radius)) {
-            if (!(nearby instanceof LivingEntity living)) {
-                continue;
+    private List<Player> getDrainTargets(LivingEntity caster) {
+        List<Player> targets = new ArrayList<>();
+        for (Player player : caster.getWorld().getPlayers()) {
+            boolean fighting = player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE;
+            if (fighting && !player.isDead()
+                    && player.getLocation().distanceSquared(caster.getLocation()) <= DRAIN_RANGE * DRAIN_RANGE
+                    && caster.hasLineOfSight(player)) {
+                targets.add(player);
             }
-            if (living.isDead() || living.equals(caster) || nearby instanceof ArmorStand) {
-                continue;
-            }
-            if (nearby instanceof org.bukkit.entity.Mannequin) {
-                continue;
-            }
-            targets.add(living);
         }
         return targets;
+    }
+
+    /** Half of the damage that landed, limited to a share of maximum health per channel. */
+    static double drainHeal(double landedDamage, double alreadyHealed, double maxHealth) {
+        return Math.max(0.0D, Math.min(landedDamage * 0.5D, maxHealth * DRAIN_HEAL_CAP - alreadyHealed));
+    }
+
+    private void startSlump() {
+        slumpTicks = SLUMP_TICKS;
+        npc.getNavigator().cancelNavigation();
+        Location loc = getCurrentLocation();
+        World world = loc.getWorld();
+        if (world == null) return;
+        world.playSound(loc, Sound.BLOCK_WOOD_BREAK, 1.0F, 0.5F);
+        world.playSound(loc, Sound.ENTITY_SKELETON_HURT, 1.0F, 0.5F);
+        world.spawnParticle(Particle.BLOCK, loc.clone().add(0, 1.0D, 0), 30, 0.4D, 0.5D, 0.4D, Material.HAY_BLOCK.createBlockData());
+    }
+
+    /** While slumped after a broken drain, the scarecrow takes more damage. */
+    public double scaleIncomingDamage(double damage) {
+        return slumpTicks > 0 ? damage * SLUMP_DAMAGE_MULTIPLIER : damage;
     }
 
     private void playBlockfolkAnimation(LivingEntity player, String animationName) {

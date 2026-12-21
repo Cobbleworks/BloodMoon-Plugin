@@ -1,12 +1,12 @@
 package com.cobbleworks.bloodmoon.mobs;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -57,6 +57,7 @@ public final class VampireBatSwarm {
                 Math.sin(angle) * radius
             );
             Bat bat = (Bat) world.spawnEntity(spawn, EntityType.BAT);
+            EventProps.temporary(bat);
             bat.setCustomName(null);
             bat.setCustomNameVisible(false);
             bat.setRemoveWhenFarAway(false);

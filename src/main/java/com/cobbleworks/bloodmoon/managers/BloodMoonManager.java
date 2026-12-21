@@ -1,6 +1,7 @@
 package com.cobbleworks.bloodmoon.managers;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.mobs.WerewolfNPC;
 import com.cobbleworks.bloodmoon.utils.MessageUtils;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -10,8 +11,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
-import org.bukkit.GameRule;
 import org.bukkit.Color;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -80,15 +81,16 @@ public final class BloodMoonManager {
 
     private static final long NIGHT_START = 13000L;
     private static final long SUNRISE_END = 23500L;
+    private static final long FIRE_PROTECTION_AFTER_EVENT_MS = 10L * 60L * 1000L;
 
     private final BloodMoonPlugin plugin;
     private final Set<UUID> activeWorldIds = new HashSet<>();
     private final Map<UUID, Long> lastBloodMoonNight = new HashMap<>();
     private final Map<UUID, Long> lastNightRoll = new HashMap<>();
     private final Random random = new Random();
-    private final Map<UUID, Boolean> savedFireTick = new HashMap<>();
+    private final Map<UUID, Long> fireProtectedUntil = new HashMap<>();
     private BukkitRunnable timeCheckTask;
-    private BukkitRunnable vampireSpawnTask;
+    private BukkitRunnable spawnTask;
     private BukkitRunnable ambientParticleTask;
     private Integer chanceOverride;
     private DifficultyProfile difficultyProfile = DifficultyProfile.MEDIUM;
@@ -129,7 +131,7 @@ public final class BloodMoonManager {
             timeCheckTask.cancel();
             timeCheckTask = null;
         }
-        stopVampireSpawnTask();
+        stopSpawnTask();
     }
 
     /**
@@ -183,6 +185,7 @@ public final class BloodMoonManager {
         forceStorm(world);
         broadcastStart(world);
         startAmbientParticles();
+        startSpawnTask();
         return true;
     }
 
@@ -200,11 +203,19 @@ public final class BloodMoonManager {
 
         activeWorldIds.remove(world.getUID());
         plugin.getNPCManager().cleanupWorld(world);
+        for (Player player : world.getPlayers()) {
+            plugin.getBleedEffect().cancelBleed(player);
+            plugin.getInfectionEffect().cancelInfection(player);
+            plugin.getDecayPlagueEffect().cancel(player);
+            plugin.getMindHexEffect().cancel(player);
+        }
+        WerewolfNPC.clearInfections(plugin);
         stopStorm(world);
+        fireProtectedUntil.put(world.getUID(), System.currentTimeMillis() + FIRE_PROTECTION_AFTER_EVENT_MS);
         broadcastEnd(world);
 
         if (activeWorldIds.isEmpty()) {
-            stopVampireSpawnTask();
+            stopSpawnTask();
             stopAmbientParticles();
         }
         return true;
@@ -218,7 +229,7 @@ public final class BloodMoonManager {
             endBloodMoon(world, true);
         }
         activeWorldIds.clear();
-        stopVampireSpawnTask();
+        stopSpawnTask();
         stopAmbientParticles();
         plugin.getNPCManager().cleanupAll();
     }
@@ -231,6 +242,17 @@ public final class BloodMoonManager {
      */
     public boolean isActive(World world) {
         return world != null && activeWorldIds.contains(world.getUID());
+    }
+
+    /**
+     * Returns whether fire may not spread or burn blocks: during an event and for ten minutes after it.
+     *
+     * @param world world
+     * @return true while protected
+     */
+    public boolean isFireProtected(World world) {
+        return world != null && (isActive(world)
+            || System.currentTimeMillis() < fireProtectedUntil.getOrDefault(world.getUID(), 0L));
     }
 
     /**
@@ -453,10 +475,6 @@ public final class BloodMoonManager {
         world.setThundering(true);
         world.setWeatherDuration(24000);
         world.setThunderDuration(24000);
-        // Disable fire spread during Blood Moon to prevent runaway fires
-        Boolean current = world.getGameRuleValue(GameRule.DO_FIRE_TICK);
-        savedFireTick.put(world.getUID(), current != null ? current : Boolean.TRUE);
-        world.setGameRule(GameRule.DO_FIRE_TICK, false);
     }
 
     private void stopStorm(World world) {
@@ -464,9 +482,6 @@ public final class BloodMoonManager {
         world.setThundering(false);
         world.setWeatherDuration(12000);
         world.setThunderDuration(12000);
-        // Restore fire spread to whatever the world had before the Blood Moon
-        Boolean saved = savedFireTick.remove(world.getUID());
-        world.setGameRule(GameRule.DO_FIRE_TICK, saved != null ? saved : Boolean.TRUE);
     }
 
     private void broadcastStart(World world) {
@@ -481,94 +496,84 @@ public final class BloodMoonManager {
         MessageUtils.playWorldSound(world, Sound.ENTITY_ELDER_GUARDIAN_CURSE, 1.0F, 1.0F);
     }
 
-    private void spawnInitialVampires(World world) {
-        for (Player player : world.getPlayers()) {
-            spawnSpecialsNearPlayerByChance(player, 0.55D);
-        }
-    }
-
-    private void startVampireSpawnTask() {
-        if (vampireSpawnTask != null) {
+    private void startSpawnTask() {
+        if (spawnTask != null) {
             return;
         }
-        vampireSpawnTask = new BukkitRunnable() {
+        spawnTask = new BukkitRunnable() {
             @Override
             public void run() {
                 for (World world : getActiveWorlds()) {
-                    spawnVampirePulse(world);
+                    spawnPulse(world);
                 }
             }
         };
-        vampireSpawnTask.runTaskTimer(plugin, 200L, 200L);
+        spawnTask.runTaskTimer(plugin, 200L, 200L);
     }
 
-    private void stopVampireSpawnTask() {
-        if (vampireSpawnTask != null) {
-            vampireSpawnTask.cancel();
-            vampireSpawnTask = null;
+    private void stopSpawnTask() {
+        if (spawnTask != null) {
+            spawnTask.cancel();
+            spawnTask = null;
         }
     }
 
-    private void spawnVampirePulse(World world) {
-        if (world.getPlayers().isEmpty()) {
-            return;
-        }
-
+    private void spawnPulse(World world) {
         for (Player player : world.getPlayers()) {
-            spawnSpecialsNearPlayerByChance(player, 1.0D);
+            if (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE) {
+                spawnSpecialsNearPlayerByChance(player);
+            }
         }
     }
 
-    private void spawnSpecialsNearPlayerByChance(Player player, double chanceMultiplier) {
-        if (player == null || !player.isOnline()) {
-            return;
-        }
+    private void spawnSpecialsNearPlayerByChance(Player player) {
 
         maybeSpawn(player,
             plugin.getNPCManager().countVampiresNear(player, 96.0D),
             plugin.getConfigManager().getMaxVampiresPerPlayer(),
-            VAMPIRE_PULSE_CHANCE * chanceMultiplier,
+            VAMPIRE_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnVampireNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countClownsNear(player, 96.0D),
             plugin.getConfigManager().getClownMaxPerPlayer(),
-            CLOWN_PULSE_CHANCE * chanceMultiplier,
+            CLOWN_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnClownNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countZombiesNear(player, 96.0D),
             plugin.getConfigManager().getZombieMaxPerPlayer(),
-            ZOMBIE_PULSE_CHANCE * chanceMultiplier,
+            ZOMBIE_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnZombieNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countWitchesNear(player, 96.0D),
             plugin.getConfigManager().getWitchMaxPerPlayer(),
-            WITCH_PULSE_CHANCE * chanceMultiplier,
+            WITCH_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnWitchNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countScarecrowsNear(player, 96.0D),
             plugin.getConfigManager().getScarecrowMaxPerPlayer(),
-            SCARECROW_PULSE_CHANCE * chanceMultiplier,
+            SCARECROW_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnScarecrowNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countGhostsNear(player, 96.0D),
             plugin.getConfigManager().getGhostMaxPerPlayer(),
-            GHOST_PULSE_CHANCE * chanceMultiplier,
+            GHOST_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnGhostNear(player));
 
         maybeSpawn(player,
             plugin.getNPCManager().countWerewolvesNear(player, 96.0D),
             plugin.getConfigManager().getWerewolfMaxPerPlayer(),
-            WEREWOLF_PULSE_CHANCE * chanceMultiplier,
+            WEREWOLF_PULSE_CHANCE,
             () -> plugin.getNPCManager().spawnWerewolfNear(player));
     }
 
     private void maybeSpawn(Player player, int currentNearCount, int maxPerPlayer, double chance, Runnable spawnAction) {
-        if (maxPerPlayer <= 0 || currentNearCount >= maxPerPlayer) {
+        if (maxPerPlayer <= 0 || currentNearCount >= maxPerPlayer
+                || !plugin.getNPCManager().hasRoomNear(player)) {
             return;
         }
         if (random.nextDouble() <= Math.max(0.0D, Math.min(1.0D, chance))) {

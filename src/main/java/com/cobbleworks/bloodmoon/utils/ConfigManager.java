@@ -42,6 +42,11 @@ public final class ConfigManager {
         return Math.max(0.0D, Math.min(1.0D, getConfig().getDouble("bloodmoon.special-mob-replace-chance", 0.08D)));
     }
 
+    /** Upper limit for all special enemies together around one player. */
+    public int getMaxEnemiesPerPlayer() {
+        return Math.max(0, getConfig().getInt("bloodmoon.max-enemies-per-player", 3));
+    }
+
     public List<String> getEnabledWorlds() {
         return getConfig().getStringList("bloodmoon.worlds");
     }
@@ -352,6 +357,7 @@ public final class ConfigManager {
     private void addDefaults(FileConfiguration config) {
         config.addDefault("bloodmoon.chance", 24);
         config.addDefault("bloodmoon.special-mob-replace-chance", 0.08D);
+        config.addDefault("bloodmoon.max-enemies-per-player", 3);
         config.addDefault("bloodmoon.worlds", List.of("world"));
         config.addDefault("vampire.health", 40.0D);
         config.addDefault("vampire.stalk-ticks-min", 80);

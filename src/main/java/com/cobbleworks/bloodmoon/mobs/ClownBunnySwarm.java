@@ -1,6 +1,7 @@
 package com.cobbleworks.bloodmoon.mobs;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -59,6 +60,7 @@ public final class ClownBunnySwarm {
             spawnLoc.setY(world.getHighestBlockYAt(spawnLoc) + 0.2D);
 
             Rabbit rabbit = (Rabbit) world.spawnEntity(spawnLoc, EntityType.RABBIT);
+            EventProps.temporary(rabbit);
             rabbit.setCustomName("");
             rabbit.setCustomNameVisible(false);
             rabbit.setRabbitType(Rabbit.Type.THE_KILLER_BUNNY);

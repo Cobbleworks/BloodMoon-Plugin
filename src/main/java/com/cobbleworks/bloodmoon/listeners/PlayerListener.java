@@ -1,6 +1,7 @@
 package com.cobbleworks.bloodmoon.listeners;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.mobs.GhostNPC;
 import com.cobbleworks.bloodmoon.mobs.ScarecrowNPC;
 import com.cobbleworks.bloodmoon.mobs.VampireNPC;
 import com.cobbleworks.bloodmoon.mobs.WerewolfNPC;
@@ -15,8 +16,6 @@ import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
-import org.bukkit.entity.Zombie;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -45,6 +44,12 @@ public final class PlayerListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
+        // The ghost grips the held item: it stays in the inventory but cannot be used for a moment
+        if (event.getDamager() instanceof Player lockedPlayer && GhostNPC.isHeldItemLocked(lockedPlayer)) {
+            event.setCancelled(true);
+            return;
+        }
+
         // Arrow reflection: witch deflects incoming arrows back at the shooter
         if (event.getDamager() instanceof org.bukkit.entity.Arrow arrow) {
             WitchNPC arrowTargetWitch = plugin.getNPCManager().getWitch(event.getEntity());
@@ -71,12 +76,7 @@ public final class PlayerListener implements Listener {
         }
 
         Entity damager = event.getDamager();
-        boolean bloodMoonBat = plugin.getNPCManager().getActiveBatIds().contains(damager.getUniqueId());
         VampireNPC vampire = plugin.getNPCManager().getVampire(damager);
-
-        if (event.isCancelled() && (vampire != null || bloodMoonBat) && event.getEntity() instanceof LivingEntity) {
-            event.setCancelled(false);
-        }
 
         if (event.isCancelled()) {
             return;
@@ -151,32 +151,6 @@ public final class PlayerListener implements Listener {
             }
         }
 
-        // Accelerated armor wear when the player has the acid-hit debuff
-        if (entity instanceof Player victim && victim.hasMetadata("bloodmoon-zombie-acid-hit")) {
-            long expiry = victim.getMetadata("bloodmoon-zombie-acid-hit").get(0).asLong();
-            if (System.currentTimeMillis() < expiry) {
-                damageArmor(victim, 3);
-            } else {
-                victim.removeMetadata("bloodmoon-zombie-acid-hit", plugin);
-            }
-        }
-    }
-
-    /** Applies extra durability damage to all worn armor pieces. */
-    private void damageArmor(Player player, int amount) {
-        ItemStack[] armor = player.getInventory().getArmorContents();
-        for (ItemStack piece : armor) {
-            if (piece == null || piece.getType().isAir()) {
-                continue;
-            }
-            if (piece.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable d) {
-                int maxDur = piece.getType().getMaxDurability();
-                int newDmg = Math.min(d.getDamage() + amount, maxDur - 1);
-                d.setDamage(newDmg);
-                piece.setItemMeta(d);
-            }
-        }
-        player.getInventory().setArmorContents(armor);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -305,6 +279,10 @@ public final class PlayerListener implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerInteract(PlayerInteractEvent event) {
         Player player = event.getPlayer();
+        if (GhostNPC.isHeldItemLocked(player)) {
+            event.setCancelled(true);
+            return;
+        }
         if (!player.hasMetadata("bloodmoon-witch-silenced")) return;
         long expiry = player.getMetadata("bloodmoon-witch-silenced").get(0).asLong();
         if (System.currentTimeMillis() < expiry) {

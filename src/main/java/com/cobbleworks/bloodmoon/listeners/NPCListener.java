@@ -75,7 +75,8 @@ public final class NPCListener implements Listener {
         ScarecrowNPC scarecrow = plugin.getNPCManager().getScarecrow(npc);
         if (scarecrow != null && npc.isSpawned() && npc.getEntity() != null) {
             npc.getEntity().getWorld().playSound(npc.getEntity().getLocation(), Sound.ENTITY_SKELETON_HURT, 0.95F, 0.85F);
-            scarecrow.onTakeDamage();
+            event.setDamage(scarecrow.scaleIncomingDamage(event.getDamage()));
+            scarecrow.onTakeDamage(event.getDamage());
             return;
         }
 

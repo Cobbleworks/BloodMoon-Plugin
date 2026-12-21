@@ -3,6 +3,7 @@ package com.cobbleworks.bloodmoon.mobs;
 import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -17,17 +18,13 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.block.Block;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.ExperienceOrb;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.entity.Sheep;
 import org.bukkit.entity.Wolf;
-import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.potion.PotionEffect;
@@ -58,7 +55,7 @@ public final class WerewolfNPC {
     private enum WerewolfState { PROWLING, COMBAT, CASTING, DEAD }
     private static final int PROWLING_TICKS = 35;
     private enum WerewolfAbility {
-        BITE, FURIOUS_CLAWS, FAR_JUMP, WOLF_PACK, DEVOUR, TERRITORIAL_SNARL, PACK_FRENZY, BONE_SLAM,
+        BITE, FURIOUS_CLAWS, FAR_JUMP, WOLF_PACK, TERRITORIAL_SNARL, PACK_FRENZY, BONE_SLAM,
         MOON_HOWL, SAVAGE_CHARGE, ALPHA_CALL
     }
 
@@ -78,7 +75,6 @@ public final class WerewolfNPC {
     private Player target;
     private Location lastKnownLocation;
     private Location territoryCenter;
-    private Sheep devourTarget;
     private int territoryOutsideTicks;
     private int stateTicks;
     private int castTicks;
@@ -376,7 +372,7 @@ public final class WerewolfNPC {
         tickLunarSurge();
 
         double distanceSquared = entity.getLocation().distanceSquared(player.getLocation());
-        setNavigationSpeed(0.9F);
+        setNavigationSpeed(feralRageActive ? 1.2F : 0.9F);
         npc.getNavigator().setTarget(player, true);
         if (stateTicks % 8 == 0) {
             lockCombatChase(player, 54.0D);
@@ -406,9 +402,6 @@ public final class WerewolfNPC {
 
         int cadence = Math.max(16, (int) Math.round(26.0D * plugin.getBloodMoonManager().getAbilityCadenceMultiplier()));
         List<WerewolfAbility> candidates = new ArrayList<>();
-        if (shouldDevour(entity) && cooldowns.getOrDefault(WerewolfAbility.DEVOUR, 0) <= 0) {
-            candidates.add(WerewolfAbility.DEVOUR);
-        }
         if (distanceSquared > 196.0D && cooldowns.getOrDefault(WerewolfAbility.FAR_JUMP, 0) <= 0) {
             candidates.add(WerewolfAbility.FAR_JUMP);
         }
@@ -515,12 +508,6 @@ public final class WerewolfNPC {
                 world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0), 14, 0.35D, 0.4D, 0.35D, 0D, DUST_AMBER);
                 world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0),  8, 0.25D, 0.3D, 0.25D, 0D, DUST_SILVER);
             }
-            case DEVOUR -> {
-                world.playSound(loc, Sound.ENTITY_WOLF_GROWL,  1.1F, 0.35F);
-                world.playSound(loc, Sound.ENTITY_GENERIC_EAT, 0.7F, 0.5F);
-                world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0), 14, 0.3D, 0.4D, 0.3D, 0D, DUST_DARK_BLOOD);
-                world.spawnParticle(Particle.DUST, loc.clone().add(0, 1.0D, 0),  6, 0.2D, 0.3D, 0.2D, 0D, DUST_RED);
-            }
             case TERRITORIAL_SNARL -> {
                 world.playSound(loc, Sound.ENTITY_WOLF_GROWL,  1.2F, 0.5F);
                 world.playSound(loc, Sound.BLOCK_GRAVEL_BREAK, 0.9F, 0.7F);
@@ -549,7 +536,6 @@ public final class WerewolfNPC {
             case FURIOUS_CLAWS -> castFuriousClaws();
             case FAR_JUMP -> castFarJump();
             case WOLF_PACK -> castWolfPack();
-            case DEVOUR -> castDevour();
             case TERRITORIAL_SNARL -> castTerritorialSnarl();
             case PACK_FRENZY -> castPackFrenzy();
             case BONE_SLAM -> castBoneSlam();
@@ -562,7 +548,6 @@ public final class WerewolfNPC {
             case FURIOUS_CLAWS -> 120;
             case FAR_JUMP -> 160;
             case WOLF_PACK -> 260;
-            case DEVOUR -> 260;
             case TERRITORIAL_SNARL -> 220;
             case PACK_FRENZY -> 180;
             case BONE_SLAM -> 170;
@@ -590,7 +575,6 @@ public final class WerewolfNPC {
             case FURIOUS_CLAWS -> 12;
             case FAR_JUMP -> 16;
             case WOLF_PACK -> 18;
-            case DEVOUR -> 10;
             case TERRITORIAL_SNARL -> 14;
             case PACK_FRENZY -> 12;
             case BONE_SLAM -> 18;
@@ -693,7 +677,6 @@ public final class WerewolfNPC {
                     Location point = origin.clone().add(forward.clone().multiply(progress)).add(perpendicular.clone().multiply(curve)).add(0, -0.4, 0);
                     world.spawnParticle(Particle.DUST, point, 6, 0.1, 0.1, 0.1, 0, DUST_PURPLE);
                     world.spawnParticle(Particle.CRIT, point, 2, 0.05, 0.05, 0.05, 0.01);
-                    trimSoftBlocks(point.getBlock());
                     for (Player nearby : world.getPlayers()) {
                         if (!nearby.isDead() && nearby.getLocation().distanceSquared(point) <= 1.6D) {
                             nearby.damage(3.5D * getBloodhuntDamageMultiplier(), entity);
@@ -769,6 +752,7 @@ public final class WerewolfNPC {
             Vector offset = new Vector(index == 0 ? 2.0D : -2.0D, 0, 1.2D);
             Location spawn = entity.getLocation().clone().add(offset);
             Wolf wolf = (Wolf) world.spawnEntity(spawn, EntityType.WOLF);
+            EventProps.temporary(wolf);
             wolf.setRemoveWhenFarAway(false);
             wolf.setAdult();
             wolf.setTarget(player);
@@ -780,42 +764,6 @@ public final class WerewolfNPC {
             packWolves.add(wolf);
             world.spawnParticle(Particle.SMOKE, spawn.add(0, 0.3, 0), 10, 0.3, 0.2, 0.3, 0.02);
         }
-    }
-
-    private void castDevour() {
-        LivingEntity entity = getLivingEntity();
-        if (entity == null || devourTarget == null || !devourTarget.isValid()) {
-            return;
-        }
-        Sheep sheep = devourTarget;
-        World world = entity.getWorld();
-        Vector rush = sheep.getLocation().toVector().subtract(entity.getLocation().toVector()).normalize().multiply(1.1D).setY(0.1D);
-        entity.setVelocity(rush);
-
-        BukkitRunnable devourTask = new BukkitRunnable() {
-            int ticks;
-            @Override
-            public void run() {
-                ticks++;
-                if (isDead() || !sheep.isValid()) {
-                    cancel();
-                    return;
-                }
-                if (entity.getLocation().distanceSquared(sheep.getLocation()) <= 4.0D || ticks > 24) {
-                    Location loc = sheep.getLocation();
-                    sheep.damage(1000.0D, entity);
-                    sheep.remove();
-                    double heal = entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()).getValue() * 0.4D;
-                    entity.setHealth(Math.min(entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()).getValue(), entity.getHealth() + heal));
-                    world.playSound(loc, Sound.ENTITY_GENERIC_EAT, 1.0F, 0.65F);
-                    world.spawnParticle(Particle.DUST, loc.add(0, 0.6, 0), 24, 0.3, 0.3, 0.3, 0, DUST_RED);
-                    cancel();
-                }
-            }
-        };
-        tasks.add(devourTask);
-        devourTask.runTaskTimer(plugin, 0L, 1L);
-        devourTarget = null;
     }
 
     private void castTerritorialSnarl() {
@@ -1015,22 +963,6 @@ public final class WerewolfNPC {
         return packWolves.size();
     }
 
-    private boolean shouldDevour(LivingEntity entity) {
-        if (cooldowns.getOrDefault(WerewolfAbility.DEVOUR, 0) > 0) {
-            return false;
-        }
-        if (entity.getHealth() / entity.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth()).getValue() > 0.65D) {
-            return false;
-        }
-        for (Entity nearby : entity.getNearbyEntities(18.0D, 6.0D, 18.0D)) {
-            if (nearby instanceof Sheep sheep && !sheep.isDead()) {
-                devourTarget = sheep;
-                return true;
-            }
-        }
-        return false;
-    }
-
     private Player ensureTarget(double range) {
         if (target != null && target.isOnline() && !target.isDead()) {
             Location targetLocation = target.getLocation();
@@ -1170,6 +1102,19 @@ public final class WerewolfNPC {
         }
     }
 
+    /** Ends every running infection, for example when the Blood Moon is over. */
+    public static void clearInfections(BloodMoonPlugin plugin) {
+        INFECTION_TASKS.forEach((id, task) -> {
+            task.cancel();
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) {
+                player.removeMetadata(INFECTION_KEY, plugin);
+                player.removeMetadata(INFECTION_PULSE_KEY, plugin);
+            }
+        });
+        INFECTION_TASKS.clear();
+    }
+
     private void applyInfection(Player player) {
         player.setMetadata(INFECTION_KEY, new FixedMetadataValue(plugin, System.currentTimeMillis() + INFECTION_DURATION_MS));
         BukkitRunnable oldTask = INFECTION_TASKS.remove(player.getUniqueId());
@@ -1182,9 +1127,9 @@ public final class WerewolfNPC {
             public void run() {
                 ticks += 20;
                 Player current = Bukkit.getPlayer(player.getUniqueId());
-                if (current == null || !current.isOnline() || current.isDead()) {
-                    current.removeMetadata(INFECTION_KEY, plugin);
-                    current.removeMetadata(INFECTION_PULSE_KEY, plugin);
+                if (current == null || current.isDead() || !current.hasMetadata(INFECTION_KEY)) {
+                    player.removeMetadata(INFECTION_KEY, plugin);
+                    player.removeMetadata(INFECTION_PULSE_KEY, plugin);
                     INFECTION_TASKS.remove(player.getUniqueId());
                     cancel();
                     return;
@@ -1203,13 +1148,6 @@ public final class WerewolfNPC {
         };
         INFECTION_TASKS.put(player.getUniqueId(), infectionTask);
         infectionTask.runTaskTimer(plugin, 0L, 40L);
-    }
-
-    private void trimSoftBlocks(Block block) {
-        Material type = block.getType();
-        if (type.name().contains("LEAVES") || type.name().contains("FLOWER") || type == Material.TALL_GRASS || type == Material.SHORT_GRASS || type == Material.VINE) {
-            block.breakNaturally();
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -1376,13 +1314,6 @@ public final class WerewolfNPC {
 
         // Claw damage boost — next scratch will deal more
         entity.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, Integer.MAX_VALUE, 1, false, false));
-
-        // tickCombat owns the repeated howl cadence; the phase transition broadcasts once here.
-        for (Player p : world.getPlayers()) {
-            if (p.getLocation().distanceSquared(loc) <= 900.0D && plugin.hasBossMessages(p.getUniqueId())) {
-                p.sendMessage("§4§l☠ The Werewolf enters a primal FERAL RAGE! ☠");
-            }
-        }
     }
 
     private void dropLoot(World world, Location location) {
@@ -1652,7 +1583,6 @@ public final class WerewolfNPC {
             case FURIOUS_CLAWS   -> spawnFuriousClawsCastingParticles(world, base);
             case FAR_JUMP        -> spawnFarJumpCastingParticles(world, base);
             case WOLF_PACK       -> spawnWolfPackCastingParticles(world, base);
-            case DEVOUR          -> spawnDevourCastingParticles(world, base);
             case TERRITORIAL_SNARL -> spawnSnarlCastingParticles(world, base);
             case PACK_FRENZY     -> spawnPackFrenzyCastingParticles(world, base);
             case BONE_SLAM       -> spawnBoneSlamCastingParticles(world, base);
@@ -1733,16 +1663,6 @@ public final class WerewolfNPC {
         }
     }
 
-    private void spawnDevourCastingParticles(World world, Location base) {
-        spawnGenericCastingRing(world, base);
-        Location focus = base.clone().add(0D, 1.0D, 0D);
-        world.spawnParticle(Particle.DUST, focus, 6, 0.22D, 0.28D, 0.22D, 0D, DUST_DARK_BLOOD);
-        world.spawnParticle(Particle.DUST, focus, 3, 0.15D, 0.2D,  0.15D, 0D, DUST_RED);
-        if (stateTicks % 6 == 0) {
-            world.playSound(base, Sound.ENTITY_GENERIC_EAT, 0.2F, 0.5F + random.nextFloat() * 0.1F);
-        }
-    }
-
     private void spawnSnarlCastingParticles(World world, Location base) {
         spawnGenericCastingRing(world, base);
         Location focus = base.clone().add(0D, 1.0D, 0D);
@@ -1799,7 +1719,6 @@ public final class WerewolfNPC {
             case FURIOUS_CLAWS   -> animateFuriousClaws(npcPlayer);
             case FAR_JUMP        -> animateFarJump(npcPlayer);
             case WOLF_PACK       -> animateWolfPack(npcPlayer);
-            case DEVOUR          -> animateDevour(npcPlayer);
             case TERRITORIAL_SNARL -> animateSnarl(npcPlayer);
             case PACK_FRENZY     -> animatePackFrenzy(npcPlayer);
             case BONE_SLAM       -> animateBoneSlam(npcPlayer);
@@ -1843,14 +1762,6 @@ public final class WerewolfNPC {
         if (stateTicks % 6 == 0) {
             playBlockfolkAnimation(p, "START_USE_MAINHAND_ITEM");
             playBlockfolkAnimation(p, "START_USE_OFFHAND_ITEM");
-        }
-    }
-
-    /** Devour: reach-out lunge toward prey. */
-    private void animateDevour(LivingEntity p) {
-        if (stateTicks % 5 == 0) {
-            p.swingMainHand();
-            playBlockfolkAnimation(p, "ARM_SWING");
         }
     }
 

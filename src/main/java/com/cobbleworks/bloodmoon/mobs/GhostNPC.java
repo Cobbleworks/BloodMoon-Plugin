@@ -4,16 +4,15 @@ import com.cobbleworks.bloodmoon.npc.BlockfolkNpc;
 import com.cobbleworks.bloodmoon.npc.BlockfolkBridge;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -21,17 +20,15 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
-import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Lightable;
-import org.bukkit.block.data.Powerable;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.ExperienceOrb;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -72,6 +69,9 @@ public final class GhostNPC {
     private record AbilityWeight(GhostAbility ability, int weight) {}
 
     private static final int ITEM_SNATCH_COOLDOWN_TICKS = 180;
+    private static final long ITEM_LOCK_MS              = 4000L;
+    private static final String LOCKED_SLOT_METADATA    = "bloodmoon-ghost-locked-slot";
+    private static final String LOCK_EXPIRY_METADATA    = "bloodmoon-ghost-lock-expiry";
     private static final int COUNTERPLAY_WINDOW_TICKS   = 80;
     private static final int HAUNTING_TICKS             = 25;
     private static final int PERIODIC_REVEAL_INTERVAL   = 220;
@@ -83,9 +83,10 @@ public final class GhostNPC {
     private final Map<GhostAbility, Integer> cooldowns = new EnumMap<>(GhostAbility.class);
     private final Map<GhostAbility, Integer> abilityUseCounts = new EnumMap<>(GhostAbility.class);
     private final List<BukkitRunnable> tasks = new ArrayList<>();
-    private final List<ItemStack> stolenItems = new ArrayList<>();
+    private final EventProps props;
     private final List<BlockfolkNpc> echoIllusions = new ArrayList<>();
-    private final Map<String, BlockRevert> paranormalReverts = new HashMap<>();
+    private final List<Location> illusionBlocks = new ArrayList<>();
+    private Player illusionViewer;
     private final Deque<Location> trackedPath = new ArrayDeque<>();
 
     private GhostState state = GhostState.HAUNTING;
@@ -111,11 +112,10 @@ public final class GhostNPC {
     private boolean untargetable;
     private boolean forcedVisibleByLight;
 
-    private record BlockRevert(Location loc, Material original) {}
-
     public GhostNPC(BloodMoonPlugin plugin, BlockfolkNpc npc, Location spawnLocation, Player initialTarget) {
         this.plugin = plugin;
         this.npc = npc;
+        this.props = new EventProps(plugin);
         this.spawnLocation = spawnLocation.clone();
         this.target = initialTarget;
         this.lastKnownLocation = spawnLocation.clone();
@@ -196,19 +196,14 @@ public final class GhostNPC {
         state = GhostState.DEAD;
         cancelControllerOnly();
         cancelTasks();
-        revertParanormalBlocks();
+        props.clear();
+        clearIllusionBlocks();
         Location death = getCurrentLocation();
         World world = death.getWorld();
         if (world != null) {
             world.playSound(death, Sound.ENTITY_WITHER_DEATH, 0.7F, 1.8F);
             world.spawnParticle(Particle.DUST, death.clone().add(0, 1, 0), 40, 0.6, 0.7, 0.6, 0, DUST_WHITE);
             world.spawnParticle(Particle.SNOWFLAKE, death.clone().add(0, 1, 0), 25, 0.4, 0.5, 0.4, 0.05);
-            for (ItemStack item : stolenItems) {
-                if (item != null && item.getType() != Material.AIR) {
-                    world.dropItemNaturally(death, item);
-                }
-            }
-            stolenItems.clear();
             dropLoot(world, death);
             ExperienceOrb orb = world.spawn(death.clone().add(0, 0.25, 0), ExperienceOrb.class);
             orb.setExperience(25 + random.nextInt(15));
@@ -230,7 +225,8 @@ public final class GhostNPC {
         cleaned = true;
         cancelControllerOnly();
         cancelTasks();
-        revertParanormalBlocks();
+        props.clear();
+        clearIllusionBlocks();
         endHostControl();
         destroyEchoes();
         LivingEntity ghostEntity = getLivingEntity();
@@ -760,10 +756,6 @@ public final class GhostNPC {
         World world = player.getWorld();
         int count = 2 + random.nextInt(3);
         List<org.bukkit.entity.Item> projectiles = new ArrayList<>();
-        for (org.bukkit.entity.Item nearby : world.getNearbyEntities(getCurrentLocation(), 8.0D, 4.0D, 8.0D).stream()
-                .filter(org.bukkit.entity.Item.class::isInstance).map(org.bukkit.entity.Item.class::cast).limit(count).toList()) {
-            projectiles.add(nearby);
-        }
         while (projectiles.size() < count) {
             Material material = switch (random.nextInt(4)) {
                 case 0 -> Material.COBBLESTONE;
@@ -771,9 +763,7 @@ public final class GhostNPC {
                 case 2 -> Material.ROTTEN_FLESH;
                 default -> Material.GRAY_WOOL;
             };
-            org.bukkit.entity.Item item = world.dropItem(getCurrentLocation().add(0, 1.2, 0), new ItemStack(material));
-            item.setPickupDelay(Integer.MAX_VALUE);
-            projectiles.add(item);
+            projectiles.add(props.item(getCurrentLocation().add(0, 1.2, 0), new ItemStack(material)));
         }
 
         world.playSound(getCurrentLocation(), Sound.ENTITY_BREEZE_SHOOT, 0.8F, 0.8F);
@@ -813,11 +803,11 @@ public final class GhostNPC {
         world.playSound(center, Sound.BLOCK_LEVER_CLICK, 0.6F, 0.8F);
         world.spawnParticle(Particle.DUST, center.clone().add(0, 1.5, 0), 22, 1.5, 0.3, 1.5, 0, DUST_WHITE);
 
+        // Only this player sees the changes. The blocks in the world, and any redstone, stay as they are.
+        clearIllusionBlocks();
+        illusionViewer = player;
         int radius = 12;
-        List<Block> levers = new ArrayList<>();
-        List<Block> lamps = new ArrayList<>();
         List<Block> swapCandidates = new ArrayList<>();
-
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dy = -3; dy <= 4; dy++) {
                 for (int dz = -radius; dz <= radius; dz++) {
@@ -826,9 +816,13 @@ public final class GhostNPC {
                     }
                     Block block = world.getBlockAt(center.getBlockX() + dx, center.getBlockY() + dy, center.getBlockZ() + dz);
                     switch (block.getType()) {
-                        case LEVER -> levers.add(block);
-                        case REDSTONE_LAMP -> lamps.add(block);
-                        case STONE, COBBLESTONE, GRAVEL, DIRT -> swapCandidates.add(block);
+                        case REDSTONE_LAMP -> {
+                            if (block.getBlockData() instanceof Lightable lightable) {
+                                lightable.setLit(!lightable.isLit());
+                                showIllusion(block, lightable);
+                            }
+                        }
+                        case STONE, COBBLESTONE, GRAVEL, DIRT, GRASS_BLOCK -> swapCandidates.add(block);
                         default -> {
                         }
                     }
@@ -836,80 +830,39 @@ public final class GhostNPC {
             }
         }
 
-        for (Block lever : levers) {
-            if (lever.getBlockData() instanceof Powerable powerable) {
-                powerable.setPowered(!powerable.isPowered());
-                lever.setBlockData(powerable, true);
-                world.playSound(lever.getLocation(), Sound.BLOCK_LEVER_CLICK, 0.7F, 1.0F);
-            }
-        }
-        if (!levers.isEmpty()) {
-            BukkitRunnable revertLevers = new BukkitRunnable() {
-                @Override
-                public void run() {
-                    for (Block lever : levers) {
-                        if (lever.getType() == Material.LEVER && lever.getBlockData() instanceof Powerable powerable) {
-                            powerable.setPowered(!powerable.isPowered());
-                            lever.setBlockData(powerable, true);
-                        }
-                    }
-                }
-            };
-            tasks.add(revertLevers);
-            revertLevers.runTaskLater(plugin, 60L + random.nextInt(40));
-        }
-
-        for (Block lamp : lamps) {
-            if (lamp.getBlockData() instanceof Lightable lightable) {
-                boolean originalLit = lightable.isLit();
-                lightable.setLit(!originalLit);
-                lamp.setBlockData(lightable, true);
-                world.spawnParticle(Particle.END_ROD, lamp.getLocation().clone().add(0.5, 0.5, 0.5), 3, 0.2, 0.2, 0.2, 0.01);
-                BukkitRunnable revertLamp = new BukkitRunnable() {
-                    @Override
-                    public void run() {
-                        if (lamp.getType() == Material.REDSTONE_LAMP && lamp.getBlockData() instanceof Lightable revertLightable) {
-                            revertLightable.setLit(originalLit);
-                            lamp.setBlockData(revertLightable, true);
-                        }
-                    }
-                };
-                tasks.add(revertLamp);
-                revertLamp.runTaskLater(plugin, 30L + random.nextInt(50));
-            }
-        }
-
         Collections.shuffle(swapCandidates, random);
-        Material[] swapTargets = { Material.SOUL_SAND, Material.CRYING_OBSIDIAN, Material.TUFF, Material.MOSS_BLOCK };
-        int swapCount = Math.min(6, swapCandidates.size());
-        for (int index = 0; index < swapCount; index++) {
-            Block block = swapCandidates.get(index);
-            Material original = block.getType();
-            Material replacement = swapTargets[random.nextInt(swapTargets.length)];
-            String key = block.getX() + "," + block.getY() + "," + block.getZ();
-            block.setType(replacement, false);
-            paranormalReverts.put(key, new BlockRevert(block.getLocation().clone(), original));
-            world.spawnParticle(Particle.DUST, block.getLocation().clone().add(0.5, 0.5, 0.5), 4, 0.3, 0.3, 0.3, 0, DUST_WHITE);
-            BukkitRunnable revert = new BukkitRunnable() {
-                @Override
-                public void run() {
-                    Block revertBlock = block.getLocation().getBlock();
-                    if (revertBlock.getType() == replacement) {
-                        revertBlock.setType(original, false);
-                    }
-                    paranormalReverts.remove(key);
-                }
-            };
-            tasks.add(revert);
-            revert.runTaskLater(plugin, 60L + random.nextInt(60));
+        Material[] illusions = { Material.CRYING_OBSIDIAN, Material.TUFF, Material.MOSS_BLOCK };
+        for (Block block : swapCandidates.subList(0, Math.min(6, swapCandidates.size()))) {
+            showIllusion(block, illusions[random.nextInt(illusions.length)].createBlockData());
         }
+
+        BukkitRunnable end = new BukkitRunnable() {
+            @Override
+            public void run() {
+                clearIllusionBlocks();
+            }
+        };
+        tasks.add(end);
+        end.runTaskLater(plugin, 60L + random.nextInt(60));
     }
 
-    private void revertParanormalBlocks() {
-        for (BlockRevert revert : paranormalReverts.values()) {
-            revert.loc().getBlock().setType(revert.original(), false);
+    private void showIllusion(Block block, BlockData fake) {
+        illusionViewer.sendBlockChange(block.getLocation(), fake);
+        illusionBlocks.add(block.getLocation());
+        illusionViewer.spawnParticle(Particle.DUST, block.getLocation().add(0.5, 0.5, 0.5), 4, 0.3, 0.3, 0.3, 0, DUST_WHITE);
+    }
+
+    /** Shows the haunted player the real blocks again. */
+    private void clearIllusionBlocks() {
+        if (illusionViewer != null && illusionViewer.isOnline()) {
+            for (Location location : illusionBlocks) {
+                if (location.getWorld() == illusionViewer.getWorld() && location.isChunkLoaded()) {
+                    illusionViewer.sendBlockChange(location, location.getBlock().getBlockData());
+                }
+            }
         }
-        paranormalReverts.clear();
+        illusionBlocks.clear();
+        illusionViewer = null;
     }
 
     private void tickColdPresence() {
@@ -1172,22 +1125,14 @@ public final class GhostNPC {
         if (recentDamageTicks > 0) {
             return false;
         }
-        int slot = findSnatchSlot(player.getInventory());
-        if (slot < 0) {
-            return false;
-        }
-
-        ItemStack stack = player.getInventory().getItem(slot);
-        if (stack == null || stack.getType().isAir()) {
+        int slot = player.getInventory().getHeldItemSlot();
+        if (player.getInventory().getItemInMainHand().getType().isAir()) {
             return false;
         }
 
         World world = player.getWorld();
         world.playSound(player.getLocation(), Sound.BLOCK_BELL_USE, 0.5F, 0.55F);
         world.spawnParticle(Particle.DUST, player.getLocation().add(0, 1, 0), 12, 0.25, 0.35, 0.25, 0, DUST_WHITE);
-        if (plugin.hasBossMessages(player.getUniqueId())) {
-            player.sendMessage("§7§oThe ghost reaches for your item... hit it to interrupt!");
-        }
 
         BukkitRunnable windup = new BukkitRunnable() {
             int ticks;
@@ -1213,26 +1158,19 @@ public final class GhostNPC {
                     return;
                 }
 
-                ItemStack live = player.getInventory().getItem(slot);
-                if (live == null || live.getType().isAir()) {
+                if (player.getInventory().getHeldItemSlot() != slot) {
+                    itemSnatchCooldown = Math.max(itemSnatchCooldown, 40);
                     cancel();
                     return;
                 }
 
-                ItemStack stolen = live.clone();
-                stolen.setAmount(1);
-                if (live.getAmount() <= 1) {
-                    player.getInventory().setItem(slot, new ItemStack(Material.AIR));
-                } else {
-                    live.setAmount(live.getAmount() - 1);
-                    player.getInventory().setItem(slot, live);
-                }
-
+                // The item stays in the inventory. The slot is only unusable for a short time.
                 itemSnatchCooldown = ITEM_SNATCH_COOLDOWN_TICKS;
+                lockHeldItem(player, slot);
+                circleItemCopy(player.getInventory().getItemInMainHand());
                 world.playSound(player.getLocation(), Sound.ENTITY_ALLAY_ITEM_GIVEN, 0.6F, 0.6F);
                 world.spawnParticle(Particle.DUST, player.getLocation().add(0, 1, 0), 8, 0.22, 0.32, 0.22, 0, DUST_WHITE);
 
-                stolenItems.add(stolen);
                 player.damage(4.0D, caster);
                 player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 45, 1, false, true, true));
                 player.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 55, 0, false, true, true));
@@ -1268,15 +1206,39 @@ public final class GhostNPC {
         }
     }
 
-    private int findSnatchSlot(PlayerInventory inventory) {
-        List<Integer> filledSlots = new ArrayList<>();
-        for (int i = 0; i < 36; i++) {
-            ItemStack item = inventory.getItem(i);
-            if (item != null && !item.getType().isAir()) {
-                filledSlots.add(i);
+    private void lockHeldItem(Player player, int slot) {
+        player.setMetadata(LOCKED_SLOT_METADATA, new FixedMetadataValue(plugin, slot));
+        player.setMetadata(LOCK_EXPIRY_METADATA, new FixedMetadataValue(plugin, System.currentTimeMillis() + ITEM_LOCK_MS));
+    }
+
+    /** Returns whether the ghost currently grips the hotbar slot the player is holding. */
+    public static boolean isHeldItemLocked(Player player) {
+        return player.hasMetadata(LOCKED_SLOT_METADATA) && player.hasMetadata(LOCK_EXPIRY_METADATA)
+            && player.getMetadata(LOCKED_SLOT_METADATA).get(0).asInt() == player.getInventory().getHeldItemSlot()
+            && System.currentTimeMillis() < player.getMetadata(LOCK_EXPIRY_METADATA).get(0).asLong();
+    }
+
+    private void circleItemCopy(ItemStack stack) {
+        var copy = props.itemDisplay(getCurrentLocation().add(0, 1.4D, 0), stack, 0.8F);
+        BukkitRunnable circle = new BukkitRunnable() {
+            int age;
+
+            @Override
+            public void run() {
+                age += 2;
+                if (age * 50L >= ITEM_LOCK_MS || !copy.isValid()) {
+                    copy.remove();
+                    cancel();
+                    return;
+                }
+                Location point = getCurrentLocation().add(Math.cos(age * 0.12D) * 1.3D, 1.4D, Math.sin(age * 0.12D) * 1.3D);
+                point.setYaw(age * 6.0F);
+                point.setPitch(0.0F);
+                copy.teleport(point);
             }
-        }
-        return filledSlots.isEmpty() ? -1 : filledSlots.get(random.nextInt(filledSlots.size()));
+        };
+        tasks.add(circle);
+        circle.runTaskTimer(plugin, 0L, 2L);
     }
 
     private void setUntargetable(boolean untargetable) {
