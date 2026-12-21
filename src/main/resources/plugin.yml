@@ -9,13 +9,16 @@ depend:
 commands:
   bloodmoon:
     description: Manage the Blood Moon event.
-    usage: "/bloodmoon <healthbar|start|stop|status|spawn|clear|reload|enable|disable|chance|difficulty> (spawn: vampire|clown|zombie|witch|scarecrow|ghost|werewolf)"
+    usage: "/bloodmoon <ledger|healthbar|start|stop|status|spawn|event|give|clear|reload|enable|disable|chance|difficulty>"
     aliases:
       - bm
 permissions:
   bloodmoon.admin:
     description: Allows full Blood Moon administration.
     default: op
+  bloodmoon.ledger:
+    description: Allows players to read their Blood Moon ledger.
+    default: true
   bloodmoon.healthbar:
     description: Allows players to use the overhead special NPC healthbar system.
     default: true

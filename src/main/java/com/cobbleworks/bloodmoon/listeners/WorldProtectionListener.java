@@ -1,7 +1,6 @@
 package com.cobbleworks.bloodmoon.listeners;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
-import com.cobbleworks.bloodmoon.effects.EventProps;
 import java.util.EnumSet;
 import java.util.Set;
 import org.bukkit.Location;
@@ -13,11 +12,10 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
-import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.weather.LightningStrikeEvent;
 
 /**
- * Keeps Blood Moon storms from burning down the world and event props out of hoppers.
+ * Keeps Blood Moon storms from burning down the world.
  */
 public final class WorldProtectionListener implements Listener {
 
@@ -70,13 +68,6 @@ public final class WorldProtectionListener implements Listener {
                 fire.setType(Material.AIR);
             }
         });
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void onHopperPickup(InventoryPickupItemEvent event) {
-        if (event.getItem().hasMetadata(EventProps.PROP_METADATA)) {
-            event.setCancelled(true);
-        }
     }
 
     static boolean stopsIgnition(BlockIgniteEvent.IgniteCause cause) {

@@ -1,7 +1,10 @@
 package com.cobbleworks.bloodmoon.managers;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
-import com.cobbleworks.bloodmoon.mobs.WerewolfNPC;
+import com.cobbleworks.bloodmoon.encounter.EnemyKind;
+import com.cobbleworks.bloodmoon.encounter.Encounter;
+import com.cobbleworks.bloodmoon.encounter.Ground;
+import com.cobbleworks.bloodmoon.event.Omen;
 import com.cobbleworks.bloodmoon.utils.MessageUtils;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,7 +15,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import org.bukkit.Color;
-import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -79,12 +81,16 @@ public final class BloodMoonManager {
         }
     }
 
+    /** What makes one Blood Moon different from the last. {@code witnesses} have been there since it began. */
+    private record Night(Omen omen, List<EnemyKind> lineUp, Set<UUID> witnesses) { }
+
     private static final long NIGHT_START = 13000L;
     private static final long SUNRISE_END = 23500L;
     private static final long FIRE_PROTECTION_AFTER_EVENT_MS = 10L * 60L * 1000L;
 
     private final BloodMoonPlugin plugin;
     private final Set<UUID> activeWorldIds = new HashSet<>();
+    private final Map<UUID, Night> nights = new HashMap<>();
     private final Map<UUID, Long> lastBloodMoonNight = new HashMap<>();
     private final Map<UUID, Long> lastNightRoll = new HashMap<>();
     private final Random random = new Random();
@@ -95,13 +101,6 @@ public final class BloodMoonManager {
     private Integer chanceOverride;
     private DifficultyProfile difficultyProfile = DifficultyProfile.MEDIUM;
 
-    private static final double VAMPIRE_PULSE_CHANCE = 0.18D;
-    private static final double CLOWN_PULSE_CHANCE = 0.12D;
-    private static final double ZOMBIE_PULSE_CHANCE = 0.14D;
-    private static final double WITCH_PULSE_CHANCE = 0.10D;
-    private static final double SCARECROW_PULSE_CHANCE = 0.08D;
-    private static final double GHOST_PULSE_CHANCE = 0.07D;
-    private static final double WEREWOLF_PULSE_CHANCE = 0.06D;
     private static final Particle.DustOptions BLOOD_MIST = new Particle.DustOptions(Color.fromRGB(145, 8, 8), 1.25F);
     private static final Particle.DustOptions SHADOW_MIST = new Particle.DustOptions(Color.fromRGB(45, 10, 10), 1.05F);
 
@@ -182,8 +181,11 @@ public final class BloodMoonManager {
 
         activeWorldIds.add(world.getUID());
         lastBloodMoonNight.put(world.getUID(), getNightIndex(world));
+        Night night = rollNight(world);
+        nights.put(world.getUID(), night);
+        plugin.getSpecialEvents().onNight(world);
         forceStorm(world);
-        broadcastStart(world);
+        broadcastStart(world, night.omen());
         startAmbientParticles();
         startSpawnTask();
         return true;
@@ -202,14 +204,17 @@ public final class BloodMoonManager {
         }
 
         activeWorldIds.remove(world.getUID());
+        Night night = nights.remove(world.getUID());
+        plugin.getSpecialEvents().stop(world);
         plugin.getNPCManager().cleanupWorld(world);
         for (Player player : world.getPlayers()) {
             plugin.getBleedEffect().cancelBleed(player);
             plugin.getInfectionEffect().cancelInfection(player);
-            plugin.getDecayPlagueEffect().cancel(player);
-            plugin.getMindHexEffect().cancel(player);
+            plugin.getItemLock().release(player);
+            if (!forced && night != null && night.witnesses().contains(player.getUniqueId()) && Encounter.canFight(player)) {
+                plugin.getLedger().recordNight(player);
+            }
         }
-        WerewolfNPC.clearInfections(plugin);
         stopStorm(world);
         fireProtectedUntil.put(world.getUID(), System.currentTimeMillis() + FIRE_PROTECTION_AFTER_EVENT_MS);
         broadcastEnd(world);
@@ -229,6 +234,8 @@ public final class BloodMoonManager {
             endBloodMoon(world, true);
         }
         activeWorldIds.clear();
+        nights.clear();
+        plugin.getSpecialEvents().stopAll();
         stopSpawnTask();
         stopAmbientParticles();
         plugin.getNPCManager().cleanupAll();
@@ -424,9 +431,13 @@ public final class BloodMoonManager {
 
     private void tickAmbientParticles() {
         for (World world : getActiveWorlds()) {
+            Night night = nights.get(world.getUID());
             for (Player player : world.getPlayers()) {
                 Location origin = player.getLocation();
-                for (int i = 0; i < 18; i++) {
+                if (night != null) {
+                    night.omen().show(player, random);
+                }
+                for (int i = 0; i < 10; i++) {
                     double ox = (random.nextDouble() * 2.0 - 1.0) * 22.0;
                     double oy = random.nextDouble() * 8.0;
                     double oz = (random.nextDouble() * 2.0 - 1.0) * 22.0;
@@ -440,6 +451,9 @@ public final class BloodMoonManager {
                     }
                 }
 
+                if (night != null && !night.omen().isLoud()) {
+                    continue;
+                }
                 if (random.nextDouble() < 0.18D) {
                     world.playSound(origin, Sound.AMBIENT_CRIMSON_FOREST_MOOD, 0.35F, 0.55F + random.nextFloat() * 0.2F);
                 }
@@ -454,8 +468,10 @@ public final class BloodMoonManager {
                 }
                 if (random.nextDouble() < 0.025D) {
                     Location strike = origin.clone().add((random.nextDouble() * 2.0D - 1.0D) * 30.0D, 0.0D, (random.nextDouble() * 2.0D - 1.0D) * 30.0D);
-                    strike.setY(world.getHighestBlockYAt(strike) + 1.0D);
-                    world.strikeLightningEffect(strike);
+                    if (Ground.loaded(strike)) {
+                        strike.setY(world.getHighestBlockYAt(strike) + 1.0D);
+                        world.strikeLightningEffect(strike);
+                    }
                 }
             }
         }
@@ -484,9 +500,9 @@ public final class BloodMoonManager {
         world.setThunderDuration(12000);
     }
 
-    private void broadcastStart(World world) {
+    private void broadcastStart(World world, Omen omen) {
         String title = plugin.getConfigManager().getEventStartMessage();
-        MessageUtils.title(world, title, "§7The night hungers.", 10, 60, 10);
+        MessageUtils.title(world, title, "§7" + omen.title(), 10, 60, 10);
         MessageUtils.broadcastToWorld(world, title);
         MessageUtils.playWorldSound(world, Sound.ENTITY_WITHER_SPAWN, 1.0F, 0.5F);
     }
@@ -520,68 +536,57 @@ public final class BloodMoonManager {
 
     private void spawnPulse(World world) {
         for (Player player : world.getPlayers()) {
-            if (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE) {
-                spawnSpecialsNearPlayerByChance(player);
+            if (!Encounter.canFight(player)) {
+                continue;
+            }
+            // The more enemies are already around, the longer the next one waits.
+            int near = plugin.getNPCManager().countNear(player, null);
+            if (random.nextDouble() < plugin.getConfigManager().getSpawnChance() / (1 + 2 * near)) {
+                EnemyKind kind = pickEnemy(player);
+                if (kind != null) {
+                    plugin.getNPCManager().spawnNear(kind, player);
+                }
             }
         }
     }
 
-    private void spawnSpecialsNearPlayerByChance(Player player) {
+    // ─── The character of a night ────────────────────────────────────────────
 
-        maybeSpawn(player,
-            plugin.getNPCManager().countVampiresNear(player, 96.0D),
-            plugin.getConfigManager().getMaxVampiresPerPlayer(),
-            VAMPIRE_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnVampireNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countClownsNear(player, 96.0D),
-            plugin.getConfigManager().getClownMaxPerPlayer(),
-            CLOWN_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnClownNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countZombiesNear(player, 96.0D),
-            plugin.getConfigManager().getZombieMaxPerPlayer(),
-            ZOMBIE_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnZombieNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countWitchesNear(player, 96.0D),
-            plugin.getConfigManager().getWitchMaxPerPlayer(),
-            WITCH_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnWitchNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countScarecrowsNear(player, 96.0D),
-            plugin.getConfigManager().getScarecrowMaxPerPlayer(),
-            SCARECROW_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnScarecrowNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countGhostsNear(player, 96.0D),
-            plugin.getConfigManager().getGhostMaxPerPlayer(),
-            GHOST_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnGhostNear(player));
-
-        maybeSpawn(player,
-            plugin.getNPCManager().countWerewolvesNear(player, 96.0D),
-            plugin.getConfigManager().getWerewolfMaxPerPlayer(),
-            WEREWOLF_PULSE_CHANCE,
-            () -> plugin.getNPCManager().spawnWerewolfNear(player));
+    private Night rollNight(World world) {
+        List<EnemyKind> available = new ArrayList<>();
+        for (EnemyKind kind : EnemyKind.values()) {
+            if (plugin.getConfigManager().getMaxPerPlayer(kind) > 0) {
+                available.add(kind);
+            }
+        }
+        // An omen must never announce an enemy the server owner has switched off.
+        List<Omen> fitting = java.util.Arrays.stream(Omen.values()).filter(omen -> available.contains(omen.herald())).toList();
+        List<Omen> omens = fitting.isEmpty() ? List.of(Omen.values()) : fitting;
+        Omen omen = omens.get(random.nextInt(omens.size()));
+        Set<UUID> witnesses = new HashSet<>();
+        world.getPlayers().forEach(player -> witnesses.add(player.getUniqueId()));
+        return new Night(omen, Omen.lineUp(available, omen.herald(), plugin.getConfigManager().getEnemiesPerNight(), random), witnesses);
     }
 
-    private void maybeSpawn(Player player, int currentNearCount, int maxPerPlayer, double chance, Runnable spawnAction) {
-        if (maxPerPlayer <= 0 || currentNearCount >= maxPerPlayer
-                || !plugin.getNPCManager().hasRoomNear(player)) {
-            return;
+    /** An enemy of tonight's line-up that still has room near a player, or null. */
+    public EnemyKind pickEnemy(Player player) {
+        Night night = nights.get(player.getWorld().getUID());
+        if (night == null) {
+            return null;
         }
-        if (random.nextDouble() <= Math.max(0.0D, Math.min(1.0D, chance))) {
-            spawnAction.run();
-        }
+        List<EnemyKind> possible = night.lineUp().stream().filter(kind -> plugin.getNPCManager().allows(kind, player)).toList();
+        return possible.isEmpty() ? null : possible.get(random.nextInt(possible.size()));
     }
 
+    /** A player who died has not survived the night. */
+    public void leaveNight(Player player) {
+        nights.values().forEach(night -> night.witnesses().remove(player.getUniqueId()));
+    }
 
+    /** Omen and line-up of a world for the status command, or null without a Blood Moon. */
+    public String describeNight(World world) {
+        Night night = nights.get(world.getUID());
+        return night == null ? null : night.omen().title() + " with " + String.join(", ",
+            night.lineUp().stream().map(EnemyKind::title).toList());
+    }
 }
-
-

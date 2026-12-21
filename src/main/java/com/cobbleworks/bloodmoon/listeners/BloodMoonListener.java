@@ -1,10 +1,12 @@
 package com.cobbleworks.bloodmoon.listeners;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.encounter.EnemyKind;
+import com.cobbleworks.bloodmoon.encounter.Encounter;
+import com.cobbleworks.bloodmoon.managers.NPCManager;
 import java.util.Comparator;
 import java.util.Random;
 import org.bukkit.World;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -65,43 +67,19 @@ public final class BloodMoonListener implements Listener {
             return;
         }
 
-        Player nearest = world.getPlayers().stream()
+        Player nearest = world.getPlayers().stream().filter(Encounter::canFight)
             .min(Comparator.comparingDouble(p -> p.getLocation().distanceSquared(event.getLocation())))
             .orElse(null);
 
-        if (nearest == null || !plugin.getNPCManager().hasRoomNear(nearest)) {
+        if (nearest == null || nearest.getLocation().distanceSquared(event.getLocation()) > NPCManager.NEARBY * NPCManager.NEARBY
+                || plugin.getSignaturePowers().isGuarded(event.getLocation())) {
             return;
         }
 
-        boolean spawned = trySpawnReplacement(event.getEntity(), nearest);
-        if (spawned) {
+        EnemyKind kind = plugin.getBloodMoonManager().pickEnemy(nearest);
+        if (kind != null && plugin.getNPCManager().spawn(kind, event.getLocation(), nearest).isPresent()) {
             event.setCancelled(true);
-            event.getEntity().remove();
         }
-    }
-
-    private boolean trySpawnReplacement(Entity vanillaEntity, Player nearestPlayer) {
-        double roll = random.nextDouble();
-
-        if (roll < 0.28D) {
-            return plugin.getNPCManager().spawnVampire(vanillaEntity.getLocation(), nearestPlayer).isPresent();
-        }
-        if (roll < 0.46D) {
-            return plugin.getNPCManager().spawnClown(vanillaEntity.getLocation()).isPresent();
-        }
-        if (roll < 0.64D) {
-            return plugin.getNPCManager().spawnZombie(vanillaEntity.getLocation(), nearestPlayer).isPresent();
-        }
-        if (roll < 0.76D) {
-            return plugin.getNPCManager().spawnWitch(vanillaEntity.getLocation(), nearestPlayer).isPresent();
-        }
-        if (roll < 0.86D) {
-            return plugin.getNPCManager().spawnScarecrow(vanillaEntity.getLocation(), nearestPlayer).isPresent();
-        }
-        if (roll < 0.94D) {
-            return plugin.getNPCManager().spawnGhost(vanillaEntity.getLocation(), nearestPlayer).isPresent();
-        }
-        return plugin.getNPCManager().spawnWerewolf(vanillaEntity.getLocation(), nearestPlayer).isPresent();
     }
 
     private boolean crossesNightStart(long oldTime, long newTime) {

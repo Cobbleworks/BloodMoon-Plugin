@@ -18,14 +18,33 @@ Notable changes to Blood Moon are documented in GitHub release notes.
 - Werewolf infection no longer logs errors after a player disconnects, and all lingering effects end with the event.
 - Summoned creatures are no longer saved to the world and cannot pick up player drops.
 
+### Changed
+
+- All seven enemies are rebuilt. They keep their skins and now wear animated 3D add-ons, such as the Vampire's cape, the Clown's curls and balloon, and the Scarecrow's straw hat, crow, and scythe. Parts tear off in later phases and fall off on death.
+- Every spell has its own pose, a visible wind-up of at least half a second, and an opening afterwards. Several long spells break when the enemy takes enough damage.
+- New entrances: the Vampire arrives as a bat, the Zombie climbs out of the ground, the Scarecrow hangs on his post and only moves while nobody looks, and the Ghost is an empty veil until a light reveals it.
+- The Witch's Mirror Image shows real reflections. Her hat bends the right way only on the real Witch, and striking a reflection curses the attacker.
+- Default health is higher to match longer, more readable fights: Vampire 90, Clown 80, Zombie 110, Witch 80, Scarecrow 120, Ghost 50, Werewolf 120. Each additional fighter adds 60%. Values you changed yourself are kept.
+- Each Blood Moon has an omen and a line-up of four enemies. Spawning slows down while enemies are already near.
+- Health bars are now part of the enemy instead of separate armour stands.
+- Enemies ignore damage from their surroundings, such as lava, suffocation, or campfires.
+
 ### Added
 
-- `bloodmoon.max-enemies-per-player` (default 3) limits all special enemies together around one player.
+- Rare events: Blood Coven, Silent Field, and Wild Hunt. Test them with `/bloodmoon event`.
+- Rare forms of every enemy with other colours, one in twelve.
+- Ten signature items with unique powers, guaranteed after ten kills without one. `/bloodmoon give` hands them out.
+- `/bloodmoon ledger`, a book with kills, finds, survived nights, and hints (permission `bloodmoon.ledger`).
+- `bloodmoon.max-enemies-per-player` (default 3) limits all special enemies together around one player. `bloodmoon.spawn-chance`, `bloodmoon.enemies-per-night`, and the `special-events` section are new as well.
+- Everything an event creates is tracked, removed when it ends, and never saved. Leftovers of a crashed server are removed when their chunk loads.
 
 ### Removed
 
 - Phase messages in chat and the `/bloodmoon messages` command.
 - Witch spells Armor Curse, Inventory Spell, and Zombifying; Clown hotbar shuffle; Scarecrow Bloom and crop eating; Werewolf Devour.
+- The Witch no longer sends back every arrow, so bows work against her.
+- Old named drops without a function, replaced by the signature items.
+- Unused settings `vampire.skin-url`, `clown.balloon-cap`, `clown.twisted-teleport-*`, `zombie.horde-call-radius`, and `zombie.plague-burst-radius`. They are removed from existing files.
 
 ## [2.0.0] - 2026-09-30
 
