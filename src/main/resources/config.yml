@@ -1,22 +1,22 @@
-config-version: 3  # Do not change. Used to update older files
+config-version: 3 # Do not change. Used to update older files
 
 bloodmoon:
   chance: 24
-  max-enemies-per-player: 3  # Upper limit for all special enemies together around one player
-  spawn-chance: 0.5  # Chance every ten seconds that an enemy looks for a player. Lower while others are near
-  special-mob-replace-chance: 0.08  # Chance that a naturally spawning monster is replaced by a special enemy
-  enemies-per-night: 4  # How many of the seven enemies take part in one night
+  max-enemies-per-player: 3 # Upper limit for all special enemies together around one player
+  spawn-chance: 0.5 # Chance every ten seconds that an enemy looks for a player. Lower while others are near
+  special-mob-replace-chance: 0.08 # Chance that a naturally spawning monster is replaced by a special enemy
+  enemies-per-night: 4 # How many of the seven enemies take part in one night
   worlds:
     - world
 
 special-events:
-  chance: 0.33  # Chance that a Blood Moon brings one rare event
-  coven: true  # Blood Coven
-  field: true  # Silent Field
-  hunt: true  # Wild Hunt
-  coven-skin-name: ""  # Leave these three empty to give the Alpha Witch the Witch's skin
-  coven-skin-texture: ""
-  coven-skin-signature: ""
+  chance: 0.33 # Chance that a Blood Moon brings one rare event
+  coven: true # Blood Coven
+  field: true # Silent Field
+  hunt: true # Wild Hunt
+  coven-skin-name: "bloodmoon_alpha_witch" # Leave these three empty to give the Alpha Witch the Witch's skin
+  coven-skin-texture: "ewogICJ0aW1lc3RhbXAiIDogMTc5Nzg5NTMyMDE5OSwKICAicHJvZmlsZUlkIiA6ICIyMWUzNjdkNzI1Y2Y0ZTNiYjI2OTJjNGEzMDBhNGRlYiIsCiAgInByb2ZpbGVOYW1lIiA6ICJHZXlzZXJNQyIsCiAgInNpZ25hdHVyZVJlcXVpcmVkIiA6IHRydWUsCiAgInRleHR1cmVzIiA6IHsKICAgICJTS0lOIiA6IHsKICAgICAgInVybCIgOiAiaHR0cDovL3RleHR1cmVzLm1pbmVjcmFmdC5uZXQvdGV4dHVyZS9kYzllYzdhZGIyNTAxOWE5NGQ3OWMyZjBkZmU3YjBhMGU4MTgyNDllMjM1ZDI0MDBlYzBhZTU4NWUzNWZkNzM0IiwKICAgICAgIm1ldGFkYXRhIiA6IHsKICAgICAgICAibW9kZWwiIDogInNsaW0iCiAgICAgIH0KICAgIH0KICB9Cn0="
+  coven-skin-signature: "IU82N5QF3ekEhIukhs9lf6ARZs5HLfU1jPj51Mhl8325X+ub+OsPMUBrE/EejbzYWq/GwO96T/6LqK5UGR7HNVAxltCwEbWOGUKNg6xETuP90Tm96FV0Wg5cvumoPP5dWP//FdDf2isTKkPVJ4YZG5JO+X7YAz7tYkAuxExbrMb65uTPpmK2LJc7KHDXDtexoUuQ1jAwk7GISws9qX/fkt41pULv/6FOJ3ydUbJGjEBLkQdkUFVTF63NnRybxhyCaqswzKq18n0twq0hrSjX3vdSNFmxfHtuvI+kBASZvZb6UgAiRt7mVy+Q8O/L4DmUi+iOzKK4hKXpBzCugnS4S90z67zrnSuo2oeHIGLLVfXSo00SdFv4J8XjNVnnizVaCUO1yQP9RJedqL3tdxDpSPLmbUoH8/eLv7p0aIWdGxpmrZKarP+NGzugp4+tT2fIaEZ8wvxts7wlJP0FLa2Ze4rqjzPLS9vbC5Yap37MU5Id8VZyosk2Z58rSMkN5/zKN7G+DxLfEBQLKtR4Mu+ANKXo8CA/LKQ91qykoRp6W2FsKoiJ/Ln60fJRKV3wz0S4QEu5PrchQBKuf1U+BFpPJ7+dBufszruSvCxlr6XgmrBC++Z1t3fhGJWjjiwNxFfzrjq19wA3SlVomQMRk1qg8bp42VPhPDu44DHwQDnE+SE="
 
 vampire:
   health: 90.0
