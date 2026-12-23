@@ -1,6 +1,10 @@
 package com.cobbleworks.bloodmoon.commands;
 
 import com.cobbleworks.bloodmoon.BloodMoonPlugin;
+import com.cobbleworks.bloodmoon.encounter.EnemyKind;
+import com.cobbleworks.bloodmoon.encounter.Encounter;
+import com.cobbleworks.bloodmoon.event.RareEvent;
+import com.cobbleworks.bloodmoon.loot.Signature;
 import com.cobbleworks.bloodmoon.utils.MessageUtils;
 import java.util.List;
 import org.bukkit.Bukkit;
@@ -17,6 +21,9 @@ import org.bukkit.entity.Player;
  */
 public final class BloodMoonCommand implements CommandExecutor {
 
+    private static final String KINDS = "vampire|clown|zombie|witch|scarecrow|ghost|werewolf";
+    private static final int SITE_ATTEMPTS = 60;
+
     private final BloodMoonPlugin plugin;
 
     public BloodMoonCommand(BloodMoonPlugin plugin) {
@@ -30,8 +37,8 @@ public final class BloodMoonCommand implements CommandExecutor {
             return true;
         }
 
-        if (args.length > 0 && "messages".equalsIgnoreCase(args[0])) {
-            handleMessages(sender, args);
+        if (args.length > 0 && "ledger".equalsIgnoreCase(args[0])) {
+            handleLedger(sender);
             return true;
         }
 
@@ -50,6 +57,8 @@ public final class BloodMoonCommand implements CommandExecutor {
             case "stop" -> handleStop(sender, args);
             case "status" -> handleStatus(sender);
             case "spawn" -> handleSpawn(sender, args);
+            case "event" -> handleEvent(sender, args);
+            case "give" -> handleGive(sender, args);
             case "clear" -> handleClear(sender, args);
             case "reload" -> handleReload(sender);
             case "enable" -> handleEnable(sender, args);
@@ -106,15 +115,17 @@ public final class BloodMoonCommand implements CommandExecutor {
             + " §8(health x" + formatMultiplier(plugin.getBloodMoonManager().getNonVampireHealthMultiplier())
             + ", rewards x" + formatMultiplier(plugin.getBloodMoonManager().getRewardMultiplier())
             + ", exp x" + formatMultiplier(plugin.getBloodMoonManager().getExpMultiplier()) + ")");
-        MessageUtils.send(sender, "§7Active vampires: §f" + plugin.getNPCManager().getActiveVampires().size());
-        MessageUtils.send(sender, "§7Active clowns: §f" + plugin.getNPCManager().getActiveClowns().size());
-        MessageUtils.send(sender, "§7Active zombies: §f" + plugin.getNPCManager().getActiveZombies().size());
-        MessageUtils.send(sender, "§7Active witches: §f" + plugin.getNPCManager().getActiveWitches().size());
-        MessageUtils.send(sender, "§7Active scarecrows: §f" + plugin.getNPCManager().getActiveScarecrows().size());
-        MessageUtils.send(sender, "§7Active ghosts: §f" + plugin.getNPCManager().getActiveGhosts().size());
-        MessageUtils.send(sender, "§7Active werewolves: §f" + plugin.getNPCManager().getActiveWerewolves().size());
-        MessageUtils.send(sender, "§7Tracked bats: §f" + plugin.getNPCManager().getActiveBatIds().size());
-        MessageUtils.send(sender, "§7System mode: §fNPC-only enemies");
+        List<Encounter> enemies = plugin.getNPCManager().active();
+        for (EnemyKind kind : EnemyKind.values()) {
+            long count = enemies.stream().filter(enemy -> enemy.kind() == kind).count();
+            if (count > 0) {
+                MessageUtils.send(sender, "§7" + kind.title() + ": §f" + count);
+            }
+        }
+        MessageUtils.send(sender, "§7Event entities: §f" + plugin.getEventEntities().count(null));
+        for (World world : plugin.getBloodMoonManager().getActiveWorlds()) {
+            MessageUtils.send(sender, "§7Tonight in §e" + world.getName() + "§7: §f" + plugin.getBloodMoonManager().describeNight(world));
+        }
         for (World world : Bukkit.getWorlds()) {
             if (plugin.getBloodMoonManager().isConfiguredWorld(world) || plugin.getBloodMoonManager().isActive(world)) {
                 MessageUtils.send(sender, "§8- §e" + world.getName() + "§7: "
@@ -125,99 +136,82 @@ public final class BloodMoonCommand implements CommandExecutor {
     }
 
     private void handleSpawn(CommandSender sender, String[] args) {
-        if (args.length < 2) {
-            MessageUtils.send(sender, "§cUsage: /bloodmoon spawn <vampire|clown|zombie|witch|scarecrow|ghost|werewolf> [player]");
+        EnemyKind kind = args.length < 2 ? null : EnemyKind.byKey(args[1]).orElse(null);
+        if (kind == null) {
+            MessageUtils.send(sender, "§cUsage: /bloodmoon spawn <" + KINDS + "> [player] [rare]");
             return;
         }
-
-        // Determine spawn location: player look-target (2-arg) or near a named player (3-arg)
-        Player initialTarget;
-        Location spawnLoc;
-
-        if (args.length >= 3) {
-            // Legacy: /bloodmoon spawn <type> <player>
-            Player named = Bukkit.getPlayerExact(args[2]);
-            if (named == null || !named.isOnline()) {
+        boolean rare = args.length > 2 && "rare".equalsIgnoreCase(args[args.length - 1]);
+        String name = args.length > (rare ? 3 : 2) ? args[2] : null;
+        Player target;
+        Location location = null;
+        if (name != null) {
+            target = Bukkit.getPlayerExact(name);
+            if (target == null) {
                 MessageUtils.send(sender, "§cPlayer not found.");
                 return;
             }
-            initialTarget = named;
-            spawnLoc = null; // let the Near-helper pick a location
+        } else if (sender instanceof Player issuer) {
+            target = issuer;
+            location = lookedAt(issuer);
         } else {
-            // Direct look-at spawn: sender must be a player
-            if (!(sender instanceof Player issuer)) {
-                MessageUtils.send(sender, "§cConsole must specify a player: /bloodmoon spawn <type> <player>");
+            MessageUtils.send(sender, "§cConsole must specify a player: /bloodmoon spawn <type> <player>");
+            return;
+        }
+        var spawned = location != null ? plugin.getNPCManager().spawn(kind, location, target, rare)
+            : plugin.getNPCManager().spawnNear(kind, target);
+        MessageUtils.send(sender, spawned.isPresent() ? "§aSpawned a " + kind.title() + " near §e" + target.getName() + "§a."
+            : "§cCould not spawn. There is no dark, open ground nearby, or Blockfolk is not ready.");
+    }
+
+    private static Location lookedAt(Player player) {
+        Block block = player.getTargetBlockExact(50);
+        if (block != null) {
+            return block.getLocation().add(0.5D, 1.0D, 0.5D);
+        }
+        Location ahead = player.getLocation().add(player.getLocation().getDirection().setY(0).normalize().multiply(5.0D));
+        ahead.setY(player.getWorld().getHighestBlockYAt(ahead) + 1.0D);
+        return ahead;
+    }
+
+    private void handleEvent(CommandSender sender, String[] args) {
+        RareEvent event = args.length < 2 ? null : RareEvent.byKey(args[1]).orElse(null);
+        Player player = args.length >= 3 ? Bukkit.getPlayerExact(args[2]) : sender instanceof Player self ? self : null;
+        if (event == null || player == null) {
+            MessageUtils.send(sender, "§cUsage: /bloodmoon event <coven|field|hunt> [player]");
+            return;
+        }
+        for (int attempt = 0; attempt < SITE_ATTEMPTS; attempt++) {
+            if (plugin.getSpecialEvents().tryStart(event, player)) {
+                Location at = plugin.getSpecialEvents().where(player.getWorld());
+                MessageUtils.send(sender, "§aStarted the §e" + event.title() + "§a at §f" + at.getBlockX() + " " + at.getBlockY() + " "
+                    + at.getBlockZ() + "§a.");
                 return;
             }
-            initialTarget = issuer;
-            Block target = issuer.getTargetBlockExact(50);
-            if (target != null) {
-                spawnLoc = target.getLocation().add(0.5D, 1.0D, 0.5D);
-            } else {
-                // Nothing in sight — fall back to 5 blocks ahead
-                spawnLoc = issuer.getLocation().clone()
-                    .add(issuer.getLocation().getDirection().normalize().multiply(5.0D));
-                spawnLoc.setY(issuer.getWorld()
-                    .getHighestBlockYAt(spawnLoc.getBlockX(), spawnLoc.getBlockZ()) + 1.0D);
-            }
         }
+        MessageUtils.send(sender, event == RareEvent.HUNT
+            ? "§cThe Wild Hunt needs a player in survival mode under open sky with at least 10 armour points, and no other event running."
+            : "§cNo open natural ground was found nearby, the player is not in survival mode, or another event is running.");
+    }
 
-        String type = args[1].toLowerCase();
-        if (spawnLoc != null) {
-            // Spawn at exact look-at position
-            final Player target = initialTarget;
-            final Location loc  = spawnLoc;
-            switch (type) {
-                case "vampire"   -> plugin.getNPCManager().spawnVampire(loc, target).ifPresentOrElse(
-                    v -> MessageUtils.send(sender, "§aSpawned vampire at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn. Blockfolk may not be ready."));
-                case "clown"     -> plugin.getNPCManager().spawnClown(loc).ifPresentOrElse(
-                    c -> MessageUtils.send(sender, "§aSpawned clown at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn clown here."));
-                case "zombie"    -> plugin.getNPCManager().spawnZombie(loc, target).ifPresentOrElse(
-                    z -> MessageUtils.send(sender, "§aSpawned zombie at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn zombie here."));
-                case "witch"     -> plugin.getNPCManager().spawnWitch(loc, target).ifPresentOrElse(
-                    w -> MessageUtils.send(sender, "§aSpawned witch at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn witch here."));
-                case "scarecrow" -> plugin.getNPCManager().spawnScarecrow(loc, target).ifPresentOrElse(
-                    s -> MessageUtils.send(sender, "§aSpawned scarecrow at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn scarecrow here."));
-                case "ghost"     -> plugin.getNPCManager().spawnGhost(loc, target).ifPresentOrElse(
-                    g -> MessageUtils.send(sender, "§aSpawned ghost at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn ghost here."));
-                case "werewolf"  -> plugin.getNPCManager().spawnWerewolf(loc, target).ifPresentOrElse(
-                    w -> MessageUtils.send(sender, "§aSpawned werewolf at your target."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn werewolf here."));
-                default -> MessageUtils.send(sender, "§cUnknown type. Use: vampire, clown, zombie, witch, scarecrow, ghost, or werewolf.");
-            }
+    private void handleGive(CommandSender sender, String[] args) {
+        Signature signature = args.length < 2 ? null : Signature.byKey(args[1]).orElse(null);
+        Player player = args.length >= 3 ? Bukkit.getPlayerExact(args[2]) : sender instanceof Player self ? self : null;
+        if (signature == null || player == null) {
+            MessageUtils.send(sender, "§cUsage: /bloodmoon give <item> [player]");
+            return;
+        }
+        plugin.getSignatureLoot().give(player, signature);
+        MessageUtils.send(sender, "§aGave §e" + signature.title() + "§a to §e" + player.getName() + "§a.");
+    }
+
+    private void handleLedger(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            MessageUtils.send(sender, "§cOnly players have a ledger.");
+        } else if (!player.hasPermission("bloodmoon.ledger")) {
+            MessageUtils.send(sender, "§cYou do not have permission to read the ledger.");
         } else {
-            // Spawn near the named player (legacy path)
-            final Player near = initialTarget;
-            switch (type) {
-                case "vampire"   -> plugin.getNPCManager().spawnVampireNear(near).ifPresentOrElse(
-                    v -> MessageUtils.send(sender, "§aSpawned vampire near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn. Blockfolk may not be ready."));
-                case "clown"     -> plugin.getNPCManager().spawnClownNear(near).ifPresentOrElse(
-                    c -> MessageUtils.send(sender, "§aSpawned clown near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn clown here right now."));
-                case "zombie"    -> plugin.getNPCManager().spawnZombieNear(near).ifPresentOrElse(
-                    z -> MessageUtils.send(sender, "§aSpawned zombie near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn zombie here right now."));
-                case "witch"     -> plugin.getNPCManager().spawnWitchNear(near).ifPresentOrElse(
-                    w -> MessageUtils.send(sender, "§aSpawned witch near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn witch here right now."));
-                case "scarecrow" -> plugin.getNPCManager().spawnScarecrowNear(near).ifPresentOrElse(
-                    s -> MessageUtils.send(sender, "§aSpawned scarecrow near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn scarecrow here right now."));
-                case "ghost"     -> plugin.getNPCManager().spawnGhostNear(near).ifPresentOrElse(
-                    g -> MessageUtils.send(sender, "§aSpawned ghost near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn ghost here right now."));
-                case "werewolf"  -> plugin.getNPCManager().spawnWerewolfNear(near).ifPresentOrElse(
-                    w -> MessageUtils.send(sender, "§aSpawned werewolf near §e" + near.getName() + "§a."),
-                    () -> MessageUtils.send(sender, "§cCould not spawn werewolf here right now."));
-                default -> MessageUtils.send(sender, "§cUnknown type. Use: vampire, clown, zombie, witch, scarecrow, ghost, or werewolf.");
-            }
+            plugin.getLedger().open(player);
         }
     }
 
@@ -231,22 +225,18 @@ public final class BloodMoonCommand implements CommandExecutor {
             if (plugin.getBloodMoonManager().isActive(world)) {
                 plugin.getBloodMoonManager().endBloodMoon(world, true);
             } else {
+                plugin.getSpecialEvents().stop(world);
                 plugin.getNPCManager().cleanupWorld(world);
             }
             MessageUtils.send(sender, "§aCleared all Blood Moon enemies in §e" + world.getName() + "§a.");
         } else {
-            if (!plugin.getBloodMoonManager().getActiveWorlds().isEmpty()) {
-                plugin.getBloodMoonManager().forceEnd();
-            } else {
-                plugin.getNPCManager().cleanupAll();
-            }
+            plugin.getBloodMoonManager().forceEnd();
             MessageUtils.send(sender, "§aCleared all Blood Moon enemies across all worlds.");
         }
     }
 
     private void handleReload(CommandSender sender) {
         plugin.getConfigManager().reload();
-        plugin.getNPCManager().getActiveVampires().forEach(vampire -> vampire.refreshCombatSettings());
         MessageUtils.send(sender, "§aBloodMoon config reloaded.");
     }
 
@@ -324,19 +314,6 @@ public final class BloodMoonCommand implements CommandExecutor {
         MessageUtils.send(sender, "§7Exp multiplier: §f" + formatMultiplier(plugin.getBloodMoonManager().getExpMultiplier()));
     }
 
-    private void handleMessages(CommandSender sender, String[] args) {
-        if (!(sender instanceof Player player)) {
-            MessageUtils.send(sender, "\u00a7cOnly players can toggle boss messages.");
-            return;
-        }
-        boolean now = plugin.toggleBossMessages(player.getUniqueId());
-        if (now) {
-            MessageUtils.send(player, "\u00a7aBloodMoon boss messages \u00a72enabled\u00a7a. You will see phase announcements in chat.");
-        } else {
-            MessageUtils.send(player, "\u00a7eBloodMoon boss messages \u00a76disabled\u00a7e.");
-        }
-    }
-
     private void handleHealthBar(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             MessageUtils.send(sender, "§cOnly players can view special-mob overhead health bars.");
@@ -369,11 +346,13 @@ public final class BloodMoonCommand implements CommandExecutor {
         if (sender instanceof Player player && player.hasPermission("bloodmoon.healthbar")) {
             MessageUtils.send(sender, "§7/bloodmoon healthbar §8(view overhead-bar info)");
         }
-        MessageUtils.send(sender, "§7/bloodmoon messages §8(toggle boss phase messages on/off)");
+        MessageUtils.send(sender, "§7/bloodmoon ledger §8(your kills, finds, and hints)");
         MessageUtils.send(sender, "§7/bloodmoon start [world]");
         MessageUtils.send(sender, "§7/bloodmoon stop [world]");
         MessageUtils.send(sender, "§7/bloodmoon status");
-        MessageUtils.send(sender, "§7/bloodmoon spawn <vampire|clown|zombie|witch|scarecrow|ghost|werewolf> <player>");
+        MessageUtils.send(sender, "§7/bloodmoon spawn <" + KINDS + "> [player] [rare]");
+        MessageUtils.send(sender, "§7/bloodmoon event <coven|field|hunt> [player]");
+        MessageUtils.send(sender, "§7/bloodmoon give <item> [player]");
         MessageUtils.send(sender, "§7/bloodmoon clear [world]");
         MessageUtils.send(sender, "§7/bloodmoon reload");
         MessageUtils.send(sender, "§7/bloodmoon enable <world>");

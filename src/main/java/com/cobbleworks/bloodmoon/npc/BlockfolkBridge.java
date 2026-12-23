@@ -31,7 +31,7 @@ public final class BlockfolkBridge {
                 () -> java.util.List.copyOf(npcs.values()).forEach(BlockfolkNpc::tick), 1L, 1L);
     }
 
-    static boolean supportsMovementFix(String version) {
+    public static boolean supportsMovementFix(String version) {
         if (version == null) return false;
         String[] parts = version.split("[.-]", 4);
         try {

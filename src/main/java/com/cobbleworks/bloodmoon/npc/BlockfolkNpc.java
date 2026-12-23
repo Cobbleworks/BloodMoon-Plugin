@@ -12,8 +12,6 @@ public final class BlockfolkNpc {
     private final Object handle;
     private final BlockfolkNavigator navigator = new BlockfolkNavigator(this);
     private double health = 20;
-    private double armor;
-    private double chaseRange = 32;
     private boolean protectedNpc;
     private boolean destroyed;
 
@@ -46,17 +44,14 @@ public final class BlockfolkNpc {
         call("setSkin", new Class<?>[]{String.class, String.class, String.class}, name, texture, signature);
     }
     public void animate(String animation) { call("animate", new Class<?>[]{String.class}, animation); }
-    public void configureCombat(double health, double armor, double chaseRange) {
-        this.health = health; this.armor = armor; this.chaseRange = chaseRange;
+    public void setMaxHealth(double health) {
+        this.health = health;
         if (getEntity() instanceof LivingEntity living) {
             var attribute = living.getAttribute(com.cobbleworks.bloodmoon.util.ServerAttributes.maxHealth());
             if (attribute != null) attribute.setBaseValue(health);
             living.setHealth(Math.min(health, living.getHealth()));
         }
     }
-    public double reduceArmorDamage(double damage) { return damage * (1.0 - armor); }
-    public void setChaseRange(double value) { chaseRange = value; }
-    public double getChaseRange() { return chaseRange; }
     void tick() { if (!destroyed) navigator.tick(); }
     Object call(String name, Class<?>[] parameters, Object... args) { return BlockfolkBridge.call(handle, name, parameters, args); }
 }

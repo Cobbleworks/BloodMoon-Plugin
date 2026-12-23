@@ -14,13 +14,14 @@ BloodMoon Event turns selected Minecraft nights into server-wide encounters. Dur
 
 ## Core Features
 
-- Seven special NPCs: Vampire, Clown, Zombie, Witch, Scarecrow, Ghost, and Werewolf
-- Per-player spawning with separate health, radius, and population limits for each NPC type
-- Multi-phase encounters with telegraphed abilities, visual effects, and themed rewards
+- Seven special enemies with their own entrance, body language, and 3D add-ons: Vampire, Clown, Zombie, Witch, Scarecrow, Ghost, and Werewolf
+- Every spell has a visible wind-up, a strike, and an opening to hit back
+- An omen and a line-up of four enemies make each Blood Moon different
+- Three rare events: Blood Coven, Silent Field, and Wild Hunt
+- Signature items with unique powers, and a ledger that collects kills, finds, and hints
+- Enemies grow tougher with every player who joins the fight
 - Four live difficulty profiles that alter health, rewards, experience, and ability cadence
-- Configurable world list, event chance, bleed behavior, NPC skins, and messages
-- Admin controls for starting, stopping, testing, clearing, and reloading events
-- Segmented overhead health bars and automatic cleanup of supporting entities
+- No changes to real blocks, no lost items, and automatic cleanup of everything an event creates
 
 ## Supported Platforms
 
@@ -37,17 +38,19 @@ BloodMoon Event turns selected Minecraft nights into server-wide encounters. Dur
 4. [Third-Party Plugins](#third-party-plugins)
 5. [How Blood Moons Work](#how-blood-moons-work)
 6. [Special NPCs](#special-npcs)
-7. [Configuration](#configuration)
+7. [Rare Events](#rare-events)
+8. [Signature Items and Ledger](#signature-items-and-ledger)
+9. [Configuration](#configuration)
    - [Event Settings](#event-settings)
    - [NPC Settings](#npc-settings)
    - [Bleed Settings](#bleed-settings)
    - [Difficulty Profiles](#difficulty-profiles)
-8. [Commands](#commands)
-9. [Permissions](#permissions)
-10. [Performance and Operations](#performance-and-operations)
-11. [Building From Source](#building-from-source)
-12. [License](#license)
-13. [Screenshots](#screenshots)
+10. [Commands](#commands)
+11. [Permissions](#permissions)
+12. [Performance and Operations](#performance-and-operations)
+13. [Building From Source](#building-from-source)
+14. [License](#license)
+15. [Screenshots](#screenshots)
 
 ## Installation
 
@@ -58,39 +61,72 @@ BloodMoon Event turns selected Minecraft nights into server-wide encounters. Dur
 5. Add every world that should receive natural Blood Moons to `bloodmoon.worlds`.
 6. Run `/bloodmoon status` to verify the setup. Use `/bloodmoon spawn vampire` while looking at a safe test location to check NPC creation.
 
-BloodMoon 2.0 requires Blockfolk's temporary NPC API. Upgrade Blockfolk before BloodMoon. Existing BloodMoon configuration, signed skin textures, commands, and permissions are preserved. Citizens and Sentinel are no longer dependencies of either plugin; the previous BloodMoon release remains available for older servers.
+BloodMoon requires Blockfolk's temporary NPC API. Upgrade Blockfolk before BloodMoon. An existing `config.yml` is updated once: health values that were never changed get the new defaults, and everything you have set yourself, including worlds and skins, is kept.
 
 ## Third-Party Plugins
 
 | Plugin | Required | Purpose |
 |--------|----------|---------|
-| [Blockfolk](https://github.com/Cobbleworks/Blockfolk-NPC-Plugin) 1.4.0+ | Yes | Supplies temporary mannequins, skins, native pathfinding, looking, and casting animations. |
+| [Blockfolk](https://github.com/Cobbleworks/Blockfolk-NPC-Plugin) 1.4.0+ | Yes | Supplies temporary mannequins, skins, native pathfinding, and looking. |
 
-BloodMoon owns each encounter's abilities, damage effects, phases, and rewards; Blockfolk supplies their visible NPCs and navigation. Bosses, witch mirror clones, and ghost echoes are owned by BloodMoon and never saved as administrator NPC presets. They are removed on death, event end, clear, or shutdown.
+BloodMoon owns each encounter's abilities, damage effects, phases, and rewards; Blockfolk supplies their visible NPCs and navigation. Enemies, mirror images, and false scarecrows are owned by BloodMoon and never saved as administrator NPC presets. They are removed on death, event end, clear, or shutdown.
 
 ## How Blood Moons Work
 
 - At the start of each night, every configured world receives one natural event roll.
 - `bloodmoon.chance` is a **1-in-N** value. The default `24` means a one-in-24 chance, not 24 percent.
-- A successful roll activates the atmosphere and announcements, then begins periodic per-player spawn passes.
-- Each NPC type has its own spawn probability and `max-per-player` limit, preventing one encounter type from piling up around a player.
-- The plugin does not replace vanilla hostile mobs. BloodMoon NPCs are an additional encounter layer.
+- A successful roll picks an **omen** (Crimson Fog, Black Wings, Howling Wind, Restless Graves, or Silent Night) and a line-up of four enemies. The omen always announces one of them.
+- Every ten seconds an enemy of the line-up may look for a player. The more enemies are already near, the less often this happens.
+- A small share of naturally spawning monsters is also replaced by enemies of the line-up (`bloodmoon.special-mob-replace-chance`).
+- About one Blood Moon in three brings a single rare event.
+- One enemy in twelve is a rare form with other colours. It always drops its signature item.
 - At sunrise, on an admin stop, or during plugin shutdown, active NPCs and their linked effects are cleaned up.
 - NPCs created with `/bloodmoon spawn` do not require an active Blood Moon, making the command suitable for testing.
 
 ## Special NPCs
 
-| NPC | Encounter Style | Notable Mechanics |
-|-----|-----------------|-------------------|
-| Vampire | Mobile blood mage | Begins disguised, drains health, summons bats, dashes, shields, and becomes especially dangerous near defeat. |
-| Clown | Chaotic displacement | Uses fireworks, airborne minions, knockback, decoys, teleport tricks, and a faster manic phase. |
-| Zombie | Infection bruiser | Spreads infection, creates toxic areas, summons a horde, and enters a low-health berserker phase. |
-| Witch | Ritual controller | Cycles through spell phases with curses, cages, clones, traps, elemental attacks, and life drain. |
-| Scarecrow | Area-denial reaper | Applies fear, drains nearby targets, controls space with hazards, and gains stronger harvest phases. |
-| Ghost | Visibility challenge | Stalks while difficult to target, manipulates the environment, and can be revealed with nearby light sources. |
-| Werewolf | Aggressive melee hunter | Leaps, bleeds targets, summons a pack, marks territory, and enters a feral low-health phase. |
+| NPC | Appearance | How it fights |
+|-----|------------|---------------|
+| Vampire | Collar and a flowing cape | Follows you as a bat, drinks blood through a stream you can break, marks victims with Hemoplague, sends bat swarms, and melts into a pool. |
+| Clown | Violet curls, hat, and balloon | Performs until you come close. Juggles, throws bunnies and a giant duck, drops anvils, leaves a bad present, and plays dead once. |
+| Zombie | Bare ribs, a coffin lid on his back, and a broken shackle | Climbs out of the ground and can be hurt early. Spits acid, grabs from below, calls a horde, and stands up again unless he is finished on the ground. |
+| Witch | Crooked hat and a floating book | Creates mirror images: only the real hat bends the right way. Lightning marks, hex circles, a cage, and thrown potions. |
+| Scarecrow | Straw hat, crow, and scythe | Hangs on his post and comes closer only while nobody looks. Slow, heavy, readable blows, a drain that can be broken, and a face you should not stare at. |
+| Ghost | An empty veil with a lantern | Takes little damage until a light reveals it. Throws furniture, sends echoes, and freezes one hotbar slot for four seconds. |
+| Werewolf | Ears, tail, mane, and claws | Leaps, tears, howls, calls a pack, and drops to all fours near the end. |
 
-Every special NPC shows a segmented overhead health bar. Players can use `/bloodmoon messages` to toggle phase announcements and `/bloodmoon healthbar` to confirm that health bars are enabled.
+Every enemy shows a segmented health bar above its head. Fights are explained through poses, warnings on the ground, and sound, never through chat. Each additional fighter adds 60% of the enemy's health.
+
+Encounters never take, move, or change player items, and they never place or break real blocks. During a Blood Moon and for ten minutes after it, storm lightning is only visual and fire cannot spread or burn blocks in that world.
+
+## Rare Events
+
+| Event | What happens |
+|-------|--------------|
+| Blood Coven | Three acolytes hold a shield around an Alpha Witch. Each guards one of her spells, and defeating an acolyte takes that spell away from her. After three minutes she absorbs whoever is left. |
+| Silent Field | Nine scarecrows stand in a ring and move only while nobody looks. One of them is alive. Hitting a wrong one releases its crows. |
+| Wild Hunt | A howl marks one well-armoured player under open sky. A werewolf and its pack hunt that player for two minutes. Ten seconds under a roof end the hunt; trees do not count. |
+
+The coven and the field appear on open, natural ground 40 to 90 blocks from a player and keep away from doors, crops, containers, and other signs of a base. They consist of display entities only, so nothing is built or destroyed.
+
+## Signature Items and Ledger
+
+Everyone who took part in a kill has a 10% chance of the enemy's signature item, and the tenth kill in a row without one always gives it. Only its owner can pick it up.
+
+| Item | Source | Power |
+|------|--------|-------|
+| Crimson Fang | Vampire | Heals one heart for each slain monster. |
+| Bunny Bomb | Clown | Thrown explosive that harms monsters only. |
+| Rotten Heart | Zombie | Five minutes without poison and wither. |
+| Mirror Shard | Witch | Leaves a copy of you that distracts nearby monsters for six seconds. |
+| Harvest Scythe | Scarecrow | Reaps and replants ripe crops in a 3x3 area. |
+| Warden Light | Ghost | Shows invisible creatures nearby and reveals the Ghost. |
+| Moonfang | Werewolf | Makes monsters bleed. |
+| Alpha's Grimoire | Blood Coven | Casts one of the three acolyte spells against monsters. |
+| Effigy | Silent Field | Keeps monsters from spawning within 24 blocks for one night. |
+| Hunter's Horn | Wild Hunt | Calls two spirit wolves for 30 seconds. |
+
+None of these powers affects other players. `/bloodmoon ledger` opens a book with your kills, finds, survived nights, and a hint for every enemy and event.
 
 ## Configuration
 
@@ -102,19 +138,25 @@ The generated `config.yml` is the source of truth for event and NPC values. Use 
 |-----|---------|---------|
 | `bloodmoon.chance` | `24` | One-in-N chance evaluated when a configured world reaches night. |
 | `bloodmoon.worlds` | `[world]` | Worlds eligible for natural Blood Moons. |
-| `bloodmoon.special-mob-replace-chance` | `0.08` | Chance used by special-mob replacement behavior. Values are clamped from 0 to 1. |
+| `bloodmoon.spawn-chance` | `0.5` | Chance every ten seconds that an enemy looks for a player. Lower while others are near. |
+| `bloodmoon.special-mob-replace-chance` | `0.08` | Chance that a naturally spawning monster is replaced by an enemy of the line-up. |
+| `bloodmoon.enemies-per-night` | `4` | How many of the seven enemies take part in one night. |
+| `bloodmoon.max-enemies-per-player` | `3` | Upper limit for all special enemies together around one player. |
+| `special-events.chance` | `0.33` | Chance that a Blood Moon brings a rare event. |
+| `special-events.coven`, `.field`, `.hunt` | `true` | Switches single rare events on or off. |
+| `special-events.coven-skin-*` | empty | Signed skin of the Alpha Witch. Empty means she wears the Witch's skin. |
 | `messages.event-start` | `§4- THE BLOOD MOON RISES -` | Event start announcement. |
 | `messages.event-end` | `§6The Blood Moon fades... for now.` | Event end announcement. |
 
 ### NPC Settings
 
-Each NPC section supports `health`, `spawn-radius`, `max-per-player`, and signed Minecraft skin texture values. Some encounters provide additional tuning:
+Each NPC section supports `health` (for one fighter), `spawn-radius`, `max-per-player` (`0` switches the enemy off), and signed Minecraft skin texture values. Some encounters provide additional tuning:
 
 | Section | Extra Controls |
 |---------|----------------|
 | `vampire` | Minimum and maximum stalking duration |
-| `clown` | Manic threshold and cadence, balloon cap, teleport hops, and snap radius |
-| `zombie` | Infection timing and damage, infection jump radius, horde radius, phase threshold, and plague radius |
+| `clown` | Manic threshold and cadence, and snap radius |
+| `zombie` | Infection timing and damage, infection jump radius, and health after standing up again |
 
 The Witch, Scarecrow, Ghost, and Werewolf sections expose their base health, spawn radius, population cap, and skin. Keep `max-per-player` conservative: raising the value increases both encounter density and tick work.
 
@@ -148,15 +190,17 @@ A lower ability interval means abilities occur more frequently. The profile is n
 |---------|-------------|
 | `/bloodmoon start [world]` | Set the world to night and force-start an event. A player may omit the world. |
 | `/bloodmoon stop [world]` | Stop one world's event, or all active events when no world is supplied. |
-| `/bloodmoon status` | Show active worlds, chance, difficulty, NPC counts, and the next roll window. |
-| `/bloodmoon spawn <type> [player]` | Spawn an NPC at the block a player is looking at, or near the named player. Console must supply a player. |
-| `/bloodmoon clear [world]` | Remove BloodMoon NPCs in one world or across all worlds. |
-| `/bloodmoon reload` | Reload the configuration and refresh active Vampire combat settings. |
+| `/bloodmoon status` | Show active worlds, tonight's omen and line-up, chance, difficulty, NPC counts, and the next roll window. |
+| `/bloodmoon spawn <type> [player] [rare]` | Spawn an NPC at the block a player is looking at, or near the named player. `rare` spawns the rare form at the block you look at. Console must supply a player. |
+| `/bloodmoon event <coven\|field\|hunt> [player]` | Start a rare event near a player, also without a Blood Moon. |
+| `/bloodmoon give <item> [player]` | Give a signature item, for example `crimson_fang`. |
+| `/bloodmoon ledger` | Open your Blood Moon ledger. |
+| `/bloodmoon clear [world]` | End events and remove everything they created in one world or across all worlds. |
+| `/bloodmoon reload` | Reload the configuration. Enemies that spawn afterwards use the new values. |
 | `/bloodmoon enable <world>` | Add a loaded world to the natural-event list and save the change. |
 | `/bloodmoon disable <world>` | Remove a world from the list, save the change, and stop its active event. |
 | `/bloodmoon chance <1-100>` | Set a temporary one-in-N chance override for the current session. |
 | `/bloodmoon difficulty <profile>` | Select `easy`, `medium`, `hard`, or `nightmare` for the current session. |
-| `/bloodmoon messages` | Toggle boss phase messages for the player running the command. |
 | `/bloodmoon healthbar` | Show health-bar information to the player running the command. |
 
 Spawn types are `vampire`, `clown`, `zombie`, `witch`, `scarecrow`, `ghost`, and `werewolf`.
@@ -166,14 +210,14 @@ Spawn types are `vampire`, `clown`, `zombie`, `witch`, `scarecrow`, `ghost`, and
 | Permission | Default | Description |
 |------------|---------|-------------|
 | `bloodmoon.admin` | Operators | Access to event administration and manual NPC spawning. |
+| `bloodmoon.ledger` | Everyone | Access to `/bloodmoon ledger`. |
 | `bloodmoon.healthbar` | Everyone | Access to `/bloodmoon healthbar`. |
 | `bloodmoon.notify` | Everyone | Receive Blood Moon notifications. |
 
-`/bloodmoon messages` is available to players and stores its preference for the running session.
 
 ## Performance and Operations
 
-- Keep per-player limits at or near their defaults on populated servers; every NPC runs a dedicated encounter controller.
+- Keep per-player limits at or near their defaults on populated servers; every enemy wears up to a few dozen display entities.
 - Enable only worlds that should actually host Blood Moons.
 - Monitor server tick rate after increasing population limits or using the faster difficulty profiles.
 - Use `/bloodmoon clear [world]` if a test encounter needs to be removed without waiting for sunrise.
@@ -216,10 +260,10 @@ This project is licensed under the [MIT License](LICENSE).
   </tr>
   <tr>
     <th>Witch Cage Magic</th>
-    <th>Zombie Crop Poison</th>
+    <th></th>
   </tr>
   <tr>
     <td><a href="images/screenshot-witch-cage.png"><img src="images/screenshot-witch-cage.png" alt="Witch Cage Magic" width="450"></a></td>
-    <td><a href="images/screenshot-zombie-crop-poison.png"><img src="images/screenshot-zombie-crop-poison.png" alt="Zombie Crop Poison" width="450"></a></td>
+    <td></td>
   </tr>
 </table>

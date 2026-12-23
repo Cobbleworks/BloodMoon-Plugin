@@ -1,6 +1,10 @@
 package com.cobbleworks.bloodmoon.commands;
 
+import com.cobbleworks.bloodmoon.encounter.EnemyKind;
+import com.cobbleworks.bloodmoon.event.RareEvent;
+import com.cobbleworks.bloodmoon.loot.Signature;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import org.bukkit.Bukkit;
@@ -15,8 +19,8 @@ import org.bukkit.entity.Player;
  */
 public final class BloodMoonTabCompleter implements TabCompleter {
 
-    private static final List<String> ROOT = List.of("start", "stop", "status", "spawn", "clear", "reload", "enable", "disable", "chance", "difficulty");
-    private static final List<String> PLAYER_ROOT = List.of("healthbar", "messages");
+    private static final List<String> ROOT = List.of("start", "stop", "status", "spawn", "event", "give", "clear", "reload", "enable", "disable", "chance", "difficulty");
+    private static final List<String> PLAYER_ROOT = List.of("healthbar");
     private static final List<String> DIFFICULTY_ORDER = List.of("easy", "medium", "hard", "nightmare");
 
     @Override
@@ -25,6 +29,9 @@ public final class BloodMoonTabCompleter implements TabCompleter {
             List<String> options = new ArrayList<>();
             if (sender.hasPermission("bloodmoon.admin")) {
                 options.addAll(ROOT);
+            }
+            if (sender.hasPermission("bloodmoon.ledger")) {
+                options.add("ledger");
             }
             if (sender.hasPermission("bloodmoon.healthbar")) {
                 options.addAll(PLAYER_ROOT);
@@ -49,10 +56,15 @@ public final class BloodMoonTabCompleter implements TabCompleter {
             return filter(Bukkit.getWorlds().stream().map(World::getName).toList(), args[1]);
         }
         if (args.length == 2 && "spawn".equals(sub)) {
-            return filter(List.of("vampire", "clown", "zombie", "witch", "scarecrow", "ghost", "werewolf"), args[1]);
+            return filter(Arrays.stream(EnemyKind.values()).map(EnemyKind::key).toList(), args[1]);
         }
-        if (args.length == 3 && "spawn".equals(sub)
-            && ("vampire".equals(args[1].toLowerCase()) || "clown".equals(args[1].toLowerCase()) || "zombie".equals(args[1].toLowerCase()) || "witch".equals(args[1].toLowerCase()) || "scarecrow".equals(args[1].toLowerCase()) || "ghost".equals(args[1].toLowerCase()) || "werewolf".equals(args[1].toLowerCase()))) {
+        if (args.length == 2 && "event".equals(sub)) {
+            return filter(Arrays.stream(RareEvent.values()).map(RareEvent::key).toList(), args[1]);
+        }
+        if (args.length == 2 && "give".equals(sub)) {
+            return filter(Arrays.stream(Signature.values()).map(Signature::key).toList(), args[1]);
+        }
+        if (args.length == 3 && List.of("spawn", "event", "give").contains(sub)) {
             return filter(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList(), args[2]);
         }
         if (args.length == 2 && "chance".equals(sub)) {
